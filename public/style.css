@@ -507,3 +507,24 @@ input, select {
   margin-right: 4px;
   margin-top: 4px;
 }
+
+/* 修正手牌區上方三顆放入按鈕被遮擋導致無法點擊的問題 */
+#quickAssignBar {
+  position: relative !important;
+  z-index: 9999 !important;
+  pointer-events: auto !important;
+  margin-bottom: 14px !important;
+}
+
+#quickAssignBar button {
+  position: relative !important;
+  z-index: 10000 !important;
+  pointer-events: auto !important;
+  cursor: pointer !important;
+}
+
+#unassignedPool {
+  position: relative !important;
+  z-index: 10 !important;
+  margin-top: 8px !important;
+}
