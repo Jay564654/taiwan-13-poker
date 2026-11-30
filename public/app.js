@@ -98,7 +98,7 @@ socket.on('room_state', (room) => {
   $('headerRoomCode').textContent = room.roomCode;
   $('headerRound').textContent = room.roundNumber;
   const jp = $('headerJackpotBadge');
-  jp.textContent = room.jackpotEnabled ? '蒼龍彩金開啟' : '無彩金模式';
+  jp.textContent = room.jackpotEnabled ? '彩金開啟' : '無彩金模式';
   jp.style.background = room.jackpotEnabled ? '#b45309' : '#475569';
 
   if (room.status === 'WAITING') { showScreen('waiting'); renderWaitingRoom(room); }
@@ -145,11 +145,22 @@ socket.on('personal_state', (data) => {
 function renderWaitingRoom(room) {
   $('displayRoomCode').textContent = room.roomCode;
   $('displayMaxPlayers').textContent = room.maxPlayers;
-  $('displayJackpotStatus').textContent = room.jackpotEnabled
-    ? '蒼龍彩金（65張加黑桃・發16棄3）'
-    : (room.maxPlayers === 5 ? '無彩金（65張加1花色・發13張）'
-      : room.maxPlayers === 6 ? '無彩金（78張加2花色・發13張）'
-      : '無彩金（52張標準・發13張）');
+
+  let ruleDesc = '無彩金（52張標準・發13張）';
+  if (room.maxPlayers === 3) {
+    ruleDesc = room.jackpotEnabled
+      ? '彩金開啟（52張一副牌・不加花色・發13張）'
+      : '無彩金（52張一副牌・不加花色・發13張）';
+  } else if (room.maxPlayers === 4) {
+    ruleDesc = room.jackpotEnabled
+      ? '蒼龍彩金（65張加黑桃・發16棄3）'
+      : '無彩金（52張標準・發13張）';
+  } else if (room.maxPlayers === 5) {
+    ruleDesc = '無彩金（65張加1花色・發13張）';
+  } else if (room.maxPlayers === 6) {
+    ruleDesc = '無彩金（78張加2花色・發13張）';
+  }
+  $('displayJackpotStatus').textContent = ruleDesc;
 
   const isHost = room.hostPlayerId === state.playerId;
   $('hostTableControl').classList.toggle('hidden', !isHost);
