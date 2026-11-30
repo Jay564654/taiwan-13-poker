@@ -3,19 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>台灣十三支－多人連線對戰</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>台灣十三支－蒼龍彩金多人連線對戰</title>
+  <link rel="stylesheet" href="style.css?v=20261202" />
 </head>
 <body>
-  <!-- 橫向遊玩提示橫幅（直立手機螢幕時友善提醒） -->
   <div id="rotateHint" class="rotate-hint">
     <span>📱 建議將手機轉為「橫向」獲得最佳十三支排牌體驗</span>
     <button onclick="document.getElementById('rotateHint').style.display='none'">關閉</button>
   </div>
 
-  <!-- 頂部狀態列 -->
   <header class="top-bar">
-    <div class="brand">🀄 台灣十三支 <span class="badge">多人即時連線</span></div>
+    <div class="brand">🀄 台灣十三支 <span class="badge">蒼龍彩金・打槍制</span></div>
     <div id="topRoomInfo" class="top-room-info hidden">
       <span>房號：<strong id="headerRoomCode">------</strong></span>
       <span>第 <strong id="headerRound">0</strong> 局</span>
@@ -24,7 +22,6 @@
     </div>
   </header>
 
-  <!-- 全域通知訊息 -->
   <div id="toast" class="toast hidden"></div>
 
   <!-- ==================== 畫面一：首頁大廳 ==================== -->
@@ -39,20 +36,19 @@
       </div>
 
       <div class="lobby-split">
-        <!-- 建立新房間 -->
         <div class="lobby-box">
           <h3>🏠 建立新房間</h3>
-          <label for="selectMaxPlayers">選擇桌數人數</label>
-          <select id="selectMaxPlayers">
-            <option value="3">3 人桌（52張牌・彩金開啟）</option>
-            <option value="4" selected>4 人桌（52張牌・彩金開啟）</option>
-            <option value="5">5 人桌（65張牌・彩金關閉）</option>
-            <option value="6">6 人桌（78張牌・彩金關閉）</option>
+          <label for="selectTableMode">選擇人數與牌組模式</label>
+          <select id="selectTableMode">
+            <option value="3_standard">3 人桌（52張牌・不加花色・無彩金）</option>
+            <option value="4_jackpot" selected>4 人桌（65張加黑桃・發16棄3・彩金開啟）</option>
+            <option value="4_standard">4 人桌（52張牌・不加花色・無彩金）</option>
+            <option value="5_standard">5 人桌（65張加1花色・無彩金）</option>
+            <option value="6_standard">6 人桌（78張加2花色・無彩金）</option>
           </select>
           <button id="btnCreateRoom" class="btn btn-primary full-width">建立房間</button>
         </div>
 
-        <!-- 加入現有房間 -->
         <div class="lobby-box">
           <h3>🚪 加入現有房間</h3>
           <label for="inputRoomCode">輸入 6 碼房間代碼</label>
@@ -73,13 +69,14 @@
         </div>
         <div class="room-meta">
           <div>人數上限：<strong id="displayMaxPlayers">4</strong> 人</div>
-          <div>彩金狀態：<strong id="displayJackpotStatus">開啟</strong></div>
+          <div>本桌規則：<strong id="displayJackpotStatus">彩金開啟</strong></div>
           <div id="hostTableControl" class="hidden" style="margin-top:6px;">
-            <select id="waitingChangeMaxPlayers">
-              <option value="3">切換為 3 人桌</option>
-              <option value="4">切換為 4 人桌</option>
-              <option value="5">切換為 5 人桌</option>
-              <option value="6">切換為 6 人桌</option>
+            <select id="waitingChangeTableMode">
+              <option value="3_standard">切換：3 人桌（52張無彩金）</option>
+              <option value="4_jackpot">切換：4 人桌（65張蒼龍彩金）</option>
+              <option value="4_standard">切換：4 人桌（52張無彩金）</option>
+              <option value="5_standard">切換：5 人桌（65張無彩金）</option>
+              <option value="6_standard">切換：6 人桌（78張無彩金）</option>
             </select>
           </div>
         </div>
@@ -91,14 +88,13 @@
         <button id="btnToggleReady" class="btn btn-warning">準備完成</button>
         <button id="btnStartGame" class="btn btn-primary hidden">開始遊戲</button>
       </div>
-      <p id="waitingHint" class="hint-text">等待所有玩家按下準備後，由房主開始遊戲...</p>
+      <p id="waitingHint" class="hint-text">需達設定人數且所有玩家按下準備後，由房主開始遊戲...</p>
     </div>
   </main>
 
   <!-- ==================== 畫面三：遊戲排牌畫面 ==================== -->
   <main id="screenGame" class="screen">
     <div class="game-layout">
-      <!-- 左側：其他玩家狀態與彩金牌資訊 -->
       <aside class="game-sidebar">
         <div class="panel-box">
           <h4>👥 牌桌玩家狀態</h4>
@@ -107,9 +103,9 @@
 
         <div class="panel-box" id="jackpotPanel">
           <h4>🎰 本局牌組與彩金</h4>
-          <div id="deckStatusText" class="small-info">牌組：52 張</div>
+          <div id="deckStatusText" class="small-info">牌組：65 張</div>
           <div id="jackpotCardBox" class="jackpot-card-box hidden">
-            <span>本局彩金牌：</span>
+            <span>本局切出彩金牌：</span>
             <div id="jackpotCardDisplay" class="mini-card"></div>
           </div>
         </div>
@@ -121,14 +117,10 @@
         </div>
       </aside>
 
-      <!-- 右側主區：頭、中、尾三墩排牌區 + 13張手牌池 -->
       <section class="game-board">
-        <!-- 倒水自動互換提示區 -->
         <div id="swapNoticeBanner" class="swap-banner hidden"></div>
 
-        <!-- 三墩排牌槽 -->
         <div class="lanes-wrapper">
-          <!-- 頭墩 (3張) -->
           <div class="lane-row" data-lane="front">
             <div class="lane-info">
               <span class="lane-title">頭墩 (3張)</span>
@@ -137,7 +129,6 @@
             <div class="lane-slots" id="slotsFront" data-lane="front"></div>
           </div>
 
-          <!-- 中墩 (5張) -->
           <div class="lane-row" data-lane="middle">
             <div class="lane-info">
               <span class="lane-title">中墩 (5張)</span>
@@ -146,7 +137,6 @@
             <div class="lane-slots" id="slotsMiddle" data-lane="middle"></div>
           </div>
 
-          <!-- 尾墩 (5張) -->
           <div class="lane-row" data-lane="back">
             <div class="lane-info">
               <span class="lane-title">尾墩 (5張)</span>
@@ -156,10 +146,9 @@
           </div>
         </div>
 
-        <!-- 底部待分配手牌區與確認按鈕 -->
         <div class="hand-dock">
           <div class="hand-dock-header">
-            <span>待分配手牌（點擊選取後點上方牌墩放入，或直接拖曳）</span>
+            <span id="handInstructionText">待分配手牌（排滿 13 張即可確認，若發 16 張則剩餘 3 張自動棄牌）</span>
             <div class="dock-buttons">
               <button id="btnSortRank" class="btn-small">依點數排序</button>
               <button id="btnSortSuit" class="btn-small">依花色排序</button>
@@ -183,17 +172,15 @@
         </div>
       </div>
 
-      <!-- 結算總覽表格 -->
       <div class="table-responsive">
         <table class="score-table">
           <thead>
             <tr>
               <th>玩家暱稱</th>
-              <th>一般墩位</th>
-              <th>特殊加柱</th>
+              <th>一般打槍</th>
               <th>全壘打</th>
-              <th>打槍</th>
-              <th>彩金</th>
+              <th>怪物加柱</th>
+              <th>彩金加柱</th>
               <th>本局總得分</th>
               <th>累積總柱數</th>
             </tr>
@@ -202,12 +189,11 @@
         </table>
       </div>
 
-      <!-- 各玩家攤牌與頭中尾詳細比較 -->
       <div id="playersShowdownGrid" class="showdown-grid"></div>
     </div>
   </main>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?=999"></script>
+  <script src="app.js?v=20261202"></script>
 </body>
 </html>
