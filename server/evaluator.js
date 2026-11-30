@@ -1,5 +1,8 @@
 /**
- * 台灣十三支完整牌型判定、大小比較、倒水自動互換與計分引擎
+ * 台灣十三支（蒼龍彩金／打槍制）完整牌型判定、大小比較、倒水自動互換與計分引擎
+ * 牌型大小順序：
+ * 五枚 > 同花順 > 彩金五虎將 > 鐵支 > 彩金葫蘆 > 葫蘆 > 對子同花 > 同花 > 順子 > 彩金三條 > 三條 > 兩對 > 一對 > 單張(烏龍)
+ * 點數大小：A(14) 最大，2(2) 最小；同牌型只比點數不比花色（平手為 0）。
  */
 const config = require('./config');
 
@@ -7,21 +10,26 @@ const config = require('./config');
 const FRONT_RANK = {
   HIGH_CARD: 1,
   ONE_PAIR: 2,
-  THREE_OF_A_KIND: 3
+  THREE_OF_A_KIND: 3,
+  JACKPOT_THREE_OF_A_KIND: 4 // 彩金衝三（3張彩金）
 };
 
-// 中墩與尾墩牌型等級（5張，含五枚）
+// 中墩與尾墩牌型等級（5張）
 const FIVE_RANK = {
-  HIGH_CARD: 1,
-  ONE_PAIR: 2,
-  TWO_PAIR: 3,
-  THREE_OF_A_KIND: 4,
-  STRAIGHT: 5,
-  FLUSH: 6,
-  FULL_HOUSE: 7,
-  FOUR_OF_A_KIND: 8,
-  STRAIGHT_FLUSH: 9,
-  FIVE_OF_A_KIND: 10
+  HIGH_CARD: 1,               // 單張(烏龍)
+  ONE_PAIR: 2,                // 一對
+  TWO_PAIR: 3,                // 兩對
+  THREE_OF_A_KIND: 4,         // 三條
+  JACKPOT_THREE_OF_A_KIND: 5, // 彩金三條（3張彩金 + 2雜牌）
+  STRAIGHT: 6,                // 順子
+  FLUSH: 7,                   // 同花
+  PAIR_FLUSH: 8,              // 對子同花（同花且含至少一對同點同花色牌）
+  FULL_HOUSE: 9,              // 葫蘆
+  JACKPOT_FULL_HOUSE: 10,     // 彩金葫蘆（3張彩金 + 1對）
+  FOUR_OF_A_KIND: 11,         // 鐵支
+  JACKPOT_FIVE_TIGERS: 12,    // 彩金五虎將（4張彩金 + 1雜牌）
+  STRAIGHT_FLUSH: 13,         // 同花順
+  FIVE_OF_A_KIND: 14          // 五枚
 };
 
 /**
@@ -63,30 +71,49 @@ function getStraightHigh(cards) {
 }
 
 /**
- * 評估頭墩（3張牌）
+ * 判斷同花牌組中是否包含「兩張相同點數與花色的牌」（對子同花）
  */
-function evaluateFront(cards) {
+function hasSameSuitPair(cards) {
+  const seen = new Set();
+  for (const c of cards) {
+    const key = `${c.suit}_${c.rank}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
+/**
+ * 評估頭墩（3張牌）
+ * @param {Array} cards
+ * @param {number|null} jackpotRank 本局彩金牌點數（無彩金則為 null）
+ */
+function evaluateFront(cards, jackpotRank = null) {
   if (!Array.isArray(cards) || cards.length !== 3) {
     throw new Error('頭墩必須恰好為 3 張牌');
   }
   const groups = getRankGroups(cards);
 
   if (groups[0].count === 3) {
+    const isJackpot = jackpotRank !== null && groups[0].rank === jackpotRank;
     return {
-      category: FRONT_RANK.THREE_OF_A_KIND,
-      name: '三條',
+      category: isJackpot ? FRONT_RANK.JACKPOT_THREE_OF_A_KIND : FRONT_RANK.THREE_OF_A_KIND,
+      code: isJackpot ? 'JACKPOT_THREE_OF_A_KIND' : 'THREE_OF_A_KIND',
+      name: isJackpot ? '彩金衝三' : '衝三',
       tiebreakers: [groups[0].rank]
     };
   }
   if (groups[0].count === 2) {
     return {
       category: FRONT_RANK.ONE_PAIR,
+      code: 'ONE_PAIR',
       name: '一對',
       tiebreakers: [groups[0].rank, groups[1].rank]
     };
   }
   return {
     category: FRONT_RANK.HIGH_CARD,
+    code: 'HIGH_CARD',
     name: '單張',
     tiebreakers: [groups[0].rank, groups[1].rank, groups[2].rank]
   };
@@ -94,8 +121,10 @@ function evaluateFront(cards) {
 
 /**
  * 評估中墩或尾墩（5張牌）
+ * @param {Array} cards
+ * @param {number|null} jackpotRank 本局彩金牌點數（無彩金則為 null）
  */
-function evaluateFive(cards) {
+function evaluateFive(cards, jackpotRank = null) {
   if (!Array.isArray(cards) || cards.length !== 5) {
     throw new Error('中墩與尾墩必須恰好為 5 張牌');
   }
@@ -104,98 +133,144 @@ function evaluateFive(cards) {
   const straightHigh = getStraightHigh(cards);
   const isStraight = straightHigh > 0;
 
-  // 1. 五枚（5人/6人局重複牌）
+  // 1. 五枚（五張點數相同的牌）
   if (groups[0].count === 5) {
     return {
       category: FIVE_RANK.FIVE_OF_A_KIND,
+      code: 'FIVE_OF_A_KIND',
       name: '五枚',
       tiebreakers: [groups[0].rank]
     };
   }
 
-  // 2. 同花順
+  // 2. 同花順（相同花色的順子）
   if (isFlush && isStraight) {
     return {
       category: FIVE_RANK.STRAIGHT_FLUSH,
+      code: 'STRAIGHT_FLUSH',
       name: '同花順',
       tiebreakers: [straightHigh]
     };
   }
 
-  // 3. 鐵支（四條）
+  // 3. 彩金五虎將（四張彩金牌配上一張雜牌） & 4. 鐵支
   if (groups[0].count === 4) {
+    const isJackpot = jackpotRank !== null && groups[0].rank === jackpotRank;
+    if (isJackpot) {
+      return {
+        category: FIVE_RANK.JACKPOT_FIVE_TIGERS,
+        code: 'JACKPOT_FIVE_TIGERS',
+        name: '彩金五虎將',
+        tiebreakers: [groups[0].rank, groups[1].rank]
+      };
+    }
     return {
       category: FIVE_RANK.FOUR_OF_A_KIND,
+      code: 'FOUR_OF_A_KIND',
       name: '鐵支',
       tiebreakers: [groups[0].rank, groups[1].rank]
     };
   }
 
-  // 4. 葫蘆
+  // 5. 彩金葫蘆（三張彩金牌配上一對） & 6. 葫蘆
   if (groups[0].count === 3 && groups[1].count === 2) {
+    const isJackpot = jackpotRank !== null && groups[0].rank === jackpotRank;
+    if (isJackpot) {
+      return {
+        category: FIVE_RANK.JACKPOT_FULL_HOUSE,
+        code: 'JACKPOT_FULL_HOUSE',
+        name: '彩金葫蘆',
+        tiebreakers: [groups[0].rank, groups[1].rank]
+      };
+    }
     return {
       category: FIVE_RANK.FULL_HOUSE,
+      code: 'FULL_HOUSE',
       name: '葫蘆',
       tiebreakers: [groups[0].rank, groups[1].rank]
     };
   }
 
-  // 5. 同花
+  // 7. 對子同花（兩張相同點數與花色的牌，外加三張相同花色的牌） & 8. 同花
   if (isFlush) {
+    if (hasSameSuitPair(cards)) {
+      // 對子同花比大小：先比同花對子的點數，再比其餘牌點數（若兩對同花則比大對再小對再單張）
+      return {
+        category: FIVE_RANK.PAIR_FLUSH,
+        code: 'PAIR_FLUSH',
+        name: '對子同花',
+        tiebreakers: groups.map(g => g.rank)
+      };
+    }
     const sortedRanks = cards.map(c => c.rank).sort((a, b) => b - a);
     return {
       category: FIVE_RANK.FLUSH,
+      code: 'FLUSH',
       name: '同花',
       tiebreakers: sortedRanks
     };
   }
 
-  // 6. 順子
+  // 9. 順子
   if (isStraight) {
     return {
       category: FIVE_RANK.STRAIGHT,
+      code: 'STRAIGHT',
       name: '順子',
       tiebreakers: [straightHigh]
     };
   }
 
-  // 7. 三條
+  // 10. 彩金三條（三張彩金牌 + 兩雜牌） & 11. 三條
   if (groups[0].count === 3) {
+    const isJackpot = jackpotRank !== null && groups[0].rank === jackpotRank;
+    if (isJackpot) {
+      return {
+        category: FIVE_RANK.JACKPOT_THREE_OF_A_KIND,
+        code: 'JACKPOT_THREE_OF_A_KIND',
+        name: '彩金三條',
+        tiebreakers: [groups[0].rank, groups[1].rank, groups[2].rank]
+      };
+    }
     return {
       category: FIVE_RANK.THREE_OF_A_KIND,
+      code: 'THREE_OF_A_KIND',
       name: '三條',
       tiebreakers: [groups[0].rank, groups[1].rank, groups[2].rank]
     };
   }
 
-  // 8. 兩對
+  // 12. 兩對
   if (groups[0].count === 2 && groups[1].count === 2) {
     return {
       category: FIVE_RANK.TWO_PAIR,
+      code: 'TWO_PAIR',
       name: '兩對',
       tiebreakers: [groups[0].rank, groups[1].rank, groups[2].rank]
     };
   }
 
-  // 9. 一對
+  // 13. 一對
   if (groups[0].count === 2) {
     return {
       category: FIVE_RANK.ONE_PAIR,
+      code: 'ONE_PAIR',
       name: '一對',
       tiebreakers: [groups[0].rank, groups[1].rank, groups[2].rank, groups[3].rank]
     };
   }
 
-  // 10. 單張（烏龍）
+  // 14. 單張（烏龍）
   return {
     category: FIVE_RANK.HIGH_CARD,
+    code: 'HIGH_CARD',
     name: '單張',
     tiebreakers: groups.map(g => g.rank)
   };
 }
 
 /**
- * 比較兩個已評估的同墩牌型大小
+ * 比較兩個已評估的同墩牌型大小（只比牌型與數字，不比花色）
  * 回傳: 1 (handA 贏), -1 (handB 贏), 0 (平手)
  */
 function compareEvaluated(evalA, evalB) {
@@ -215,11 +290,11 @@ function compareEvaluated(evalA, evalB) {
 
 /**
  * 比較「頭墩(3張)」與「五張墩(中墩或尾墩)」的跨墩強度，用於檢查倒水
- * 將頭墩的三條、一對、單張對應到五張牌等級進行比較
  * 回傳: 1 (頭墩 > 五張墩，發生倒水), -1 (頭墩 < 五張墩), 0 (等強)
  */
 function compareFrontVsFive(frontEval, fiveEval) {
   const mappedFrontCategory =
+    frontEval.category === FRONT_RANK.JACKPOT_THREE_OF_A_KIND ? FIVE_RANK.JACKPOT_THREE_OF_A_KIND :
     frontEval.category === FRONT_RANK.THREE_OF_A_KIND ? FIVE_RANK.THREE_OF_A_KIND :
     frontEval.category === FRONT_RANK.ONE_PAIR ? FIVE_RANK.ONE_PAIR :
     FIVE_RANK.HIGH_CARD;
@@ -239,21 +314,14 @@ function compareFrontVsFive(frontEval, fiveEval) {
 }
 
 /**
- * 【重要規則】倒水檢查與自動整墩互換
- * 規則：頭墩 ≤ 中墩 ≤ 尾墩
- * - 若頭墩 > 中墩，整墩互換頭墩與中墩（頭墩取原中墩最強3張或直接依張數規則整墩對調？
- *   注意：頭墩為3張、中墩為5張！若要整墩互換且維持「頭3張、中5張、尾5張」，
- *   中墩與尾墩皆為5張可直接整墩對調；
- *   若頭墩(3張)比中墩(5張)強（例如頭墩三條、中墩兩對/一對/單張），互換時必須保留頭3張、中5張的結構，
- *   將頭墩的牌型核心（例如三條或一對）與中墩的牌整組交換，確保絕不遺失、不重複且張數永遠為 3-5-5！）
+ * 倒水檢查與自動整墩互換（確保 頭墩 ≤ 中墩 ≤ 尾墩）
  */
-function resolveFoulsAndArrange(frontCards, middleCards, backCards) {
+function resolveFoulsAndArrange(frontCards, middleCards, backCards, jackpotRank = null) {
   let front = [...frontCards];
   let middle = [...middleCards];
   let back = [...backCards];
   const swapLogs = [];
 
-  // 驗證總張數與唯一性
   const allIds = new Set([...front, ...middle, ...back].map(c => c.id));
   if (front.length !== 3 || middle.length !== 5 || back.length !== 5 || allIds.size !== 13) {
     throw new Error('牌墩張數錯誤或卡片重複，必須為 3-5-5 共 13 張獨立卡牌');
@@ -266,11 +334,11 @@ function resolveFoulsAndArrange(frontCards, middleCards, backCards) {
     changed = false;
     safetyCounter++;
 
-    const evalF = evaluateFront(front);
-    const evalM = evaluateFive(middle);
-    const evalB = evaluateFive(back);
+    const evalF = evaluateFront(front, jackpotRank);
+    const evalM = evaluateFive(middle, jackpotRank);
+    const evalB = evaluateFive(back, jackpotRank);
 
-    // 1. 檢查中墩是否比尾墩強（中墩 > 尾墩）-> 兩者皆為5張，直接整墩互換
+    // 1. 中墩 > 尾墩 -> 整墩互換
     if (compareEvaluated(evalM, evalB) > 0) {
       const temp = middle;
       middle = back;
@@ -280,12 +348,10 @@ function resolveFoulsAndArrange(frontCards, middleCards, backCards) {
       continue;
     }
 
-    // 2. 檢查頭墩是否比中墩強（頭墩 > 中墩）
+    // 2. 頭墩 > 中墩 -> 自動調整為合法組合
     if (compareFrontVsFive(evalF, evalM) > 0) {
-      // 頭墩(3張)與中墩(5張)互換：為維持頭3張、中5張不變，將頭墩整組移入中墩，並從原中墩選出不破壞高牌型結構的3張移至頭墩
-      const combined = [...front, ...middle]; // 共8張牌
-      // 找出能讓中墩(5張) >= 頭墩(3張)的最佳 3+5 分配（優先保留原頭墩組合在中墩）
-      const bestSplit = findValidFrontMiddleSplit(front, middle, combined);
+      const combined = [...front, ...middle];
+      const bestSplit = findValidFrontMiddleSplit(front, middle, combined, jackpotRank);
       front = bestSplit.front;
       middle = bestSplit.middle;
       swapLogs.push(`頭墩(${evalF.name})強於中墩(${evalM.name})，自動互換頭墩與中墩`);
@@ -294,33 +360,20 @@ function resolveFoulsAndArrange(frontCards, middleCards, backCards) {
     }
   }
 
-  // 最終驗證確保無遺失或重複
-  const finalIds = new Set([...front, ...middle, ...back].map(c => c.id));
-  if (front.length !== 3 || middle.length !== 5 || back.length !== 5 || finalIds.size !== 13) {
-    throw new Error('自動互換後牌組完整性驗證失敗');
-  }
-
   return {
     front,
     middle,
     back,
-    frontEval: evaluateFront(front),
-    middleEval: evaluateFive(middle),
-    backEval: evaluateFive(back),
+    frontEval: evaluateFront(front, jackpotRank),
+    middleEval: evaluateFive(middle, jackpotRank),
+    backEval: evaluateFive(back, jackpotRank),
     wasSwapped: swapLogs.length > 0,
     swapLogs
   };
 }
 
-/**
- * 輔助函式：當頭墩(3張)強於中墩(5張)時，進行整組互換並維持頭3張、中5張
- * 策略：將原頭墩3張完整放入新中墩，再從原中墩5張挑出2張搭配（優先挑單張以免拆散原中墩對子），
- * 剩下的3張原中墩牌組成新頭墩。若仍倒水則窮舉 C(8,3)=56 種組合確保 100% 符合頭墩 ≤ 中墩。
- */
-function findValidFrontMiddleSplit(oldFront, oldMiddle, combined8) {
-  // 優先嘗試：保留 oldFront 3張在中墩，從 oldMiddle 選 3 張作為新頭墩
+function findValidFrontMiddleSplit(oldFront, oldMiddle, combined8, jackpotRank) {
   const groupsM = getRankGroups(oldMiddle);
-  // 依照出現次數少（單張優先）排在前面作為新頭墩候選
   const sortedMiddle = [...oldMiddle].sort((a, b) => {
     const countA = groupsM.find(g => g.rank === a.rank).count;
     const countB = groupsM.find(g => g.rank === b.rank).count;
@@ -330,19 +383,18 @@ function findValidFrontMiddleSplit(oldFront, oldMiddle, combined8) {
 
   const candidateFront = sortedMiddle.slice(0, 3);
   const candidateMiddle = [...oldFront, ...sortedMiddle.slice(3, 5)];
-  if (compareFrontVsFive(evaluateFront(candidateFront), evaluateFive(candidateMiddle)) <= 0) {
+  if (compareFrontVsFive(evaluateFront(candidateFront, jackpotRank), evaluateFive(candidateMiddle, jackpotRank)) <= 0) {
     return { front: candidateFront, middle: candidateMiddle };
   }
 
-  // 若特殊情況仍不滿足，從 8 張牌中窮舉所有 C(8,3)=56 種分法，選出合法且中墩最強的組合
   let bestPair = null;
   for (let i = 0; i < 6; i++) {
     for (let j = i + 1; j < 7; j++) {
       for (let k = j + 1; k < 8; k++) {
         const f = [combined8[i], combined8[j], combined8[k]];
         const m = combined8.filter((_, idx) => idx !== i && idx !== j && idx !== k);
-        const ef = evaluateFront(f);
-        const em = evaluateFive(m);
+        const ef = evaluateFront(f, jackpotRank);
+        const em = evaluateFive(m, jackpotRank);
         if (compareFrontVsFive(ef, em) <= 0) {
           if (!bestPair || compareEvaluated(em, bestPair.em) > 0) {
             bestPair = { front: f, middle: m, em };
@@ -355,111 +407,18 @@ function findValidFrontMiddleSplit(oldFront, oldMiddle, combined8) {
 }
 
 /**
- * 計算單一玩家的特殊牌型加柱（獨立計算，不混入一般墩位輸贏）
+ * 查詢某指定墩牌型是否屬於怪物額外加分牌型，回傳單家支付的柱數（0 代表無額外加分）
  */
-function evaluateSpecialBonuses(frontEval, middleEval, backEval) {
-  const bonusCfg = config.SPECIAL_HAND_BONUS;
-  const items = [];
-  let totalBonus = 0;
-
-  // 頭墩三條 +1 柱
-  if (frontEval.category === FRONT_RANK.THREE_OF_A_KIND && bonusCfg.FRONT_THREE_OF_A_KIND > 0) {
-    items.push({ label: '頭墩三條', points: bonusCfg.FRONT_THREE_OF_A_KIND });
-    totalBonus += bonusCfg.FRONT_THREE_OF_A_KIND;
-  }
-
-  // 中墩特殊牌型
-  if (middleEval.category === FIVE_RANK.STRAIGHT_FLUSH && bonusCfg.MIDDLE_STRAIGHT_FLUSH > 0) {
-    items.push({ label: '中墩同花順', points: bonusCfg.MIDDLE_STRAIGHT_FLUSH });
-    totalBonus += bonusCfg.MIDDLE_STRAIGHT_FLUSH;
-  } else if (middleEval.category === FIVE_RANK.FOUR_OF_A_KIND && bonusCfg.MIDDLE_FOUR_OF_A_KIND > 0) {
-    items.push({ label: '中墩鐵支', points: bonusCfg.MIDDLE_FOUR_OF_A_KIND });
-    totalBonus += bonusCfg.MIDDLE_FOUR_OF_A_KIND;
-  } else if (middleEval.category === FIVE_RANK.FIVE_OF_A_KIND && bonusCfg.MIDDLE_FIVE_OF_A_KIND > 0) {
-    items.push({ label: '中墩五枚', points: bonusCfg.MIDDLE_FIVE_OF_A_KIND });
-    totalBonus += bonusCfg.MIDDLE_FIVE_OF_A_KIND;
-  }
-
-  // 尾墩特殊牌型
-  if (backEval.category === FIVE_RANK.STRAIGHT_FLUSH && bonusCfg.BACK_STRAIGHT_FLUSH > 0) {
-    items.push({ label: '尾墩同花順', points: bonusCfg.BACK_STRAIGHT_FLUSH });
-    totalBonus += bonusCfg.BACK_STRAIGHT_FLUSH;
-  } else if (backEval.category === FIVE_RANK.FOUR_OF_A_KIND && bonusCfg.BACK_FOUR_OF_A_KIND > 0) {
-    items.push({ label: '尾墩鐵支', points: bonusCfg.BACK_FOUR_OF_A_KIND });
-    totalBonus += bonusCfg.BACK_FOUR_OF_A_KIND;
-  } else if (backEval.category === FIVE_RANK.FIVE_OF_A_KIND && bonusCfg.BACK_FIVE_OF_A_KIND > 0) {
-    items.push({ label: '尾墩五枚', points: bonusCfg.BACK_FIVE_OF_A_KIND });
-    totalBonus += bonusCfg.BACK_FIVE_OF_A_KIND;
-  }
-
-  return { items, totalBonus };
+function getLaneMonsterBonus(lane, laneEval) {
+  const cfg = config.MONSTER_BONUS[lane];
+  if (!cfg || !laneEval) return 0;
+  return cfg[laneEval.code] || 0;
 }
 
 /**
- * 彩金判定模組（僅 3 人及 4 人局啟用，規則完全讀取 config.JACKPOT_RULE）
- */
-function evaluateJackpot(playerCount, arrangedHand, jackpotCard) {
-  const jpCfg = config.JACKPOT_RULE;
-  if (!jpCfg.ENABLED_PLAYER_COUNTS.includes(playerCount)) {
-    return { active: false, hits: [], totalPoints: 0 };
-  }
-
-  const hits = [];
-  let totalPoints = 0;
-  const allCards = [...arrangedHand.front, ...arrangedHand.middle, ...arrangedHand.back];
-  const hasJackpotRank = jackpotCard ? allCards.some(c => c.rank === jackpotCard.rank) : false;
-
-  // 1. 彩金衝三（頭墩三條）
-  const pFrontTrips = jpCfg.PATTERNS.JACKPOT_FRONT_TRIPS;
-  if (pFrontTrips.enabled && pFrontTrips.bonusPoints > 0) {
-    const condMatch = !pFrontTrips.requireMatchJackpotCard || (jackpotCard && arrangedHand.front.some(c => c.rank === jackpotCard.rank));
-    if (arrangedHand.frontEval.category === FRONT_RANK.THREE_OF_A_KIND && condMatch) {
-      hits.push({ name: pFrontTrips.name, points: pFrontTrips.bonusPoints });
-      totalPoints += pFrontTrips.bonusPoints;
-    }
-  }
-
-  // 2. 彩金三條（中墩或尾墩三條）
-  const pTrips = jpCfg.PATTERNS.JACKPOT_TRIPS;
-  if (pTrips.enabled && pTrips.bonusPoints > 0) {
-    const hasTrips = arrangedHand.middleEval.category === FIVE_RANK.THREE_OF_A_KIND || arrangedHand.backEval.category === FIVE_RANK.THREE_OF_A_KIND;
-    const condMatch = !pTrips.requireMatchJackpotCard || hasJackpotRank;
-    if (hasTrips && condMatch) {
-      hits.push({ name: pTrips.name, points: pTrips.bonusPoints });
-      totalPoints += pTrips.bonusPoints;
-    }
-  }
-
-  // 3. 彩金葫蘆
-  const pFullHouse = jpCfg.PATTERNS.JACKPOT_FULL_HOUSE;
-  if (pFullHouse.enabled && pFullHouse.bonusPoints > 0) {
-    const hasFH = arrangedHand.middleEval.category === FIVE_RANK.FULL_HOUSE || arrangedHand.backEval.category === FIVE_RANK.FULL_HOUSE;
-    const condMatch = !pFullHouse.requireMatchJackpotCard || hasJackpotRank;
-    if (hasFH && condMatch) {
-      hits.push({ name: pFullHouse.name, points: pFullHouse.bonusPoints });
-      totalPoints += pFullHouse.bonusPoints;
-    }
-  }
-
-  // 4. 彩金五虎將（例如五張公牌 J/Q/K 等自訂組合）
-  const pFiveTigers = jpCfg.PATTERNS.JACKPOT_FIVE_TIGERS;
-  if (pFiveTigers.enabled && pFiveTigers.bonusPoints > 0) {
-    const frontFace = arrangedHand.front.every(c => c.rank >= 11 && c.rank <= 13);
-    const midFace = arrangedHand.middle.every(c => c.rank >= 11 && c.rank <= 13);
-    const backFace = arrangedHand.back.every(c => c.rank >= 11 && c.rank <= 13);
-    if (frontFace || midFace || backFace) {
-      hits.push({ name: pFiveTigers.name, points: pFiveTigers.bonusPoints });
-      totalPoints += pFiveTigers.bonusPoints;
-    }
-  }
-
-  return { active: true, hits, totalPoints };
-}
-
-/**
- * 完整一局結算計算
+ * 完整一局結算計算（蒼龍彩金 / 打槍制 / (N-1)^2 全壘打 / 指定墩贏家怪物乘數加柱）
  * @param {Array} players [{ id, nickname, arrangedHand }]
- * @param {Object|null} jackpotCard 彩金牌（3~4人局才有）
+ * @param {Object|null} jackpotCard 本局彩金牌（4人蒼龍彩金局才有）
  */
 function calculateRoundScores(players, jackpotCard = null) {
   const n = players.length;
@@ -470,26 +429,24 @@ function calculateRoundScores(players, jackpotCard = null) {
       playerId: p.id,
       nickname: p.nickname,
       arrangedHand: p.arrangedHand,
-      // 各項獨立計分明細
-      laneDetails: [],       // 對每位對手的頭、中、尾勝負
-      baseLaneScore: 0,      // 1. 一般墩位輸贏柱數
-      specialBonusScore: 0,  // 2. 特殊牌型加柱（獨立計算）
-      specialBonusItems: [],
-      homeRunScore: 0,       // 3. 全壘打獎勵柱數（獨立計算）
+      laneDetails: [],       // 對每位對手的頭、中、尾勝負與本對決總淨柱
+      baseLaneScore: 0,      // 保留欄位相容（打槍制無一般墩位分，恒為 0）
+      specialBonusScore: 0,  // 怪物額外加柱（依指定墩贏幾家乘以幾人）
+      specialBonusItems: [], // 觸發的怪物牌型標籤
+      homeRunScore: 0,       // 全壘打總柱數 (N-1)^2
       isHomeRunWinner: false,
-      shootScore: 0,         // 4. 打槍獎勵柱數（獨立於全壘打）
+      shootScore: 0,         // 一般打槍總柱數（未全壘打時，每打槍一家 +1 柱）
       shootTargets: [],
-      jackpotScore: 0,       // 5. 彩金獎勵柱數（3~4人局專屬）
+      jackpotScore: 0,       // 彩金牌型加柱明細（已合併於怪物加柱或獨立展示）
       jackpotHits: [],
       roundTotalScore: 0     // 本局總得分
     };
   });
 
-  // 記錄每位玩家對其他每位玩家的三墩勝負結果：winsMatrix[A][B] = { front, middle, back }
+  // 1. 兩兩比較頭、中、尾三墩，記錄勝負矩陣
   const winsMatrix = {};
   players.forEach(p => { winsMatrix[p.id] = {}; });
 
-  // 兩兩比較頭、中、尾三墩（一般輸贏：每贏一墩 +1 柱，輸一墩 -1 柱，平手 0 柱）
   for (let i = 0; i < n; i++) {
     for (let j = i + 1; j < n; j++) {
       const pA = players[i];
@@ -501,112 +458,131 @@ function calculateRoundScores(players, jackpotCard = null) {
 
       winsMatrix[pA.id][pB.id] = { front: fRes, middle: mRes, back: bRes };
       winsMatrix[pB.id][pA.id] = { front: -fRes, middle: -mRes, back: -bRes };
+    }
+  }
 
-      const pairDeltaA = fRes + mRes + bRes;
-      results[pA.id].baseLaneScore += pairDeltaA;
-      results[pB.id].baseLaneScore -= pairDeltaA;
+  // 2. 判斷每個人對每位對手是否「打槍」（三墩皆不輸且至少贏一墩）
+  // 註：不包含三墩全平手 (0,0,0)
+  const shootMap = {}; // shootMap[A][B] = true 代表 A 打槍 B
+  players.forEach(p => { shootMap[p.id] = {}; });
 
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const pA = players[i];
+      const pB = players[j];
+      const m = winsMatrix[pA.id][pB.id];
+      const noLoss = m.front >= 0 && m.middle >= 0 && m.back >= 0;
+      const atLeastOneWin = m.front === 1 || m.middle === 1 || m.back === 1;
+      if (noLoss && atLeastOneWin) {
+        shootMap[pA.id][pB.id] = true;
+      }
+    }
+  }
+
+  // 3. 計算打槍與全壘打柱數
+  // - 若對其餘所有 (N - 1) 家皆打槍 -> 全壘打：對每位對手拿 (N - 1) 柱，總共拿 (N - 1)^2 柱
+  // - 若未全壘打 -> 每打槍 1 家拿 +1 柱
+  // - 若雙方互有輸贏（無人打槍） -> 0 柱
+  const pairShootNet = {}; // pairShootNet[A][B] 記錄 A 從 B 拿到的打槍/全壘打淨柱
+  players.forEach(p => { pairShootNet[p.id] = {}; players.forEach(o => { pairShootNet[p.id][o.id] = 0; }); });
+
+  players.forEach(p => {
+    const opponents = players.filter(o => o.id !== p.id);
+    const shotOpponents = opponents.filter(o => shootMap[p.id][o.id]);
+
+    if (opponents.length > 0 && shotOpponents.length === opponents.length) {
+      // 全壘打！每位對手支付 (N - 1) 柱，總計 (N - 1)^2 柱
+      results[p.id].isHomeRunWinner = true;
+      const perOpponentPoints = n - 1;
+      opponents.forEach(o => {
+        results[p.id].homeRunScore += perOpponentPoints;
+        results[o.id].homeRunScore -= perOpponentPoints;
+        pairShootNet[p.id][o.id] += perOpponentPoints;
+        pairShootNet[o.id][p.id] -= perOpponentPoints;
+      });
+    } else if (shotOpponents.length > 0) {
+      // 一般打槍：對每位被打槍的對手拿 +1 柱
+      shotOpponents.forEach(o => {
+        results[p.id].shootTargets.push(o.nickname);
+        results[p.id].shootScore += 1;
+        results[o.id].shootScore -= 1;
+        pairShootNet[p.id][o.id] += 1;
+        pairShootNet[o.id][p.id] -= 1;
+      });
+    }
+  });
+
+  // 4. 計算「額外加分（怪物牌型）」：單一指定墩贏某家且滿足牌型，輸的玩家支付對應柱數（贏幾家乘幾人）
+  const pairMonsterNet = {};
+  players.forEach(p => { pairMonsterNet[p.id] = {}; players.forEach(o => { pairMonsterNet[p.id][o.id] = 0; }); });
+
+  const laneSpecs = [
+    { key: 'front', label: '頭墩', evalProp: 'frontEval' },
+    { key: 'middle', label: '中墩', evalProp: 'middleEval' },
+    { key: 'back', label: '尾墩', evalProp: 'backEval' }
+  ];
+
+  players.forEach(p => {
+    laneSpecs.forEach(ls => {
+      const ev = p.arrangedHand[ls.evalProp];
+      const bonusPerWin = getLaneMonsterBonus(ls.key, ev);
+      if (bonusPerWin > 0) {
+        let winCount = 0;
+        players.forEach(o => {
+          if (o.id === p.id) return;
+          if (winsMatrix[p.id][o.id][ls.key] === 1) {
+            winCount += 1;
+            const isJackpotPattern = ev.code.startsWith('JACKPOT_');
+            if (isJackpotPattern) {
+              results[p.id].jackpotScore += bonusPerWin;
+              results[o.id].jackpotScore -= bonusPerWin;
+            } else {
+              results[p.id].specialBonusScore += bonusPerWin;
+              results[o.id].specialBonusScore -= bonusPerWin;
+            }
+            pairMonsterNet[p.id][o.id] += bonusPerWin;
+            pairMonsterNet[o.id][p.id] -= bonusPerWin;
+          }
+        });
+
+        if (winCount > 0) {
+          const itemObj = {
+            label: `${ls.label}${ev.name}`,
+            points: bonusPerWin * winCount,
+            detail: `+${bonusPerWin}×${winCount}家`
+          };
+          if (ev.code.startsWith('JACKPOT_')) {
+            results[p.id].jackpotHits.push({ name: itemObj.label, points: itemObj.points });
+          } else {
+            results[p.id].specialBonusItems.push(itemObj);
+          }
+        }
+      }
+    });
+  });
+
+  // 5. 組合兩兩對決明細（方便前端逐家顯示：頭/中/尾勝負與該對手總柱數）
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const pA = players[i];
+      const pB = players[j];
+      const m = winsMatrix[pA.id][pB.id];
+      const net = pairShootNet[pA.id][pB.id] + pairMonsterNet[pA.id][pB.id];
       results[pA.id].laneDetails.push({
         opponentId: pB.id,
         opponentName: pB.nickname,
-        front: fRes,
-        middle: mRes,
-        back: bRes,
-        net: pairDeltaA
-      });
-
-      results[pB.id].laneDetails.push({
-        opponentId: pA.id,
-        opponentName: pA.nickname,
-        front: -fRes,
-        middle: -mRes,
-        back: -bRes,
-        net: -pairDeltaA
+        front: m.front,
+        middle: m.middle,
+        back: m.back,
+        isShoot: Boolean(shootMap[pA.id][pB.id]),
+        net
       });
     }
   }
 
-  // 計算特殊牌型加柱（獨立計算，由其他玩家每人支付該特殊牌型柱數，或直接計入獎池柱數）
-  // 註：台灣十三支標準算柱為「每人向持有特殊牌型者支付該柱數」，確保全桌零和平衡
-  players.forEach(p => {
-    const sp = evaluateSpecialBonuses(
-      p.arrangedHand.frontEval,
-      p.arrangedHand.middleEval,
-      p.arrangedHand.backEval
-    );
-    results[p.id].specialBonusItems = sp.items;
-    if (sp.totalBonus > 0) {
-      const othersCount = n - 1;
-      results[p.id].specialBonusScore += sp.totalBonus * othersCount;
-      players.forEach(other => {
-        if (other.id !== p.id) {
-          results[other.id].specialBonusScore -= sp.totalBonus;
-        }
-      });
-    }
-  });
-
-  // 計算全壘打規則（某位玩家的頭、中、尾三墩都分別贏過其他所有玩家的對應墩位）
-  const homeRunWinners = new Set();
-  if (config.HOME_RUN.ENABLED && n >= 3) {
-    players.forEach(p => {
-      const beatAllOpponents = players.every(other => {
-        if (other.id === p.id) return true;
-        const m = winsMatrix[p.id][other.id];
-        return m.front === 1 && m.middle === 1 && m.back === 1;
-      });
-
-      if (beatAllOpponents) {
-        homeRunWinners.add(p.id);
-        results[p.id].isHomeRunWinner = true;
-        const bonusPerLoser = config.HOME_RUN.BONUS_PER_LOSER;
-        results[p.id].homeRunScore += bonusPerLoser * (n - 1);
-        players.forEach(other => {
-          if (other.id !== p.id) {
-            results[other.id].homeRunScore -= bonusPerLoser;
-          }
-        });
-      }
-    });
-  }
-
-  // 【獨立模組】打槍規則（僅在 config.SHOOT_RULE.ENABLED = true 時觸發）
-  if (config.SHOOT_RULE.ENABLED) {
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
-        if (i === j) continue;
-        const shooter = players[i];
-        const target = players[j];
-        if (config.SHOOT_RULE.EXCLUDE_WHEN_HOMERUN && homeRunWinners.has(shooter.id)) {
-          continue;
-        }
-        const m = winsMatrix[shooter.id][target.id];
-        if (m.front === 1 && m.middle === 1 && m.back === 1) {
-          results[shooter.id].shootTargets.push(target.nickname);
-          if (config.SHOOT_RULE.MODE === 'FIXED_BONUS' && config.SHOOT_RULE.BONUS_POINTS > 0) {
-            results[shooter.id].shootScore += config.SHOOT_RULE.BONUS_POINTS;
-            results[target.id].shootScore -= config.SHOOT_RULE.BONUS_POINTS;
-          }
-        }
-      }
-    }
-  }
-
-  // 【獨立模組】彩金系統（僅 3 人及 4 人局開啟）
-  players.forEach(p => {
-    const jp = evaluateJackpot(n, p.arrangedHand, jackpotCard);
-    results[p.id].jackpotHits = jp.hits;
-    if (jp.active && jp.totalPoints > 0) {
-      results[p.id].jackpotScore += jp.totalPoints * (n - 1);
-      players.forEach(other => {
-        if (other.id !== p.id) {
-          results[other.id].jackpotScore -= jp.totalPoints;
-        }
-      });
-    }
-  });
-
-  // 彙總每位玩家本局總得分
+  // 6. 彙總每位玩家本局總得分
   Object.values(results).forEach(r => {
     r.roundTotalScore =
       r.baseLaneScore +
@@ -619,19 +595,6 @@ function calculateRoundScores(players, jackpotCard = null) {
   return Object.values(results);
 }
 
-/**
- * 產生一組預設不倒水的智慧理牌建議（供新手快速理牌或斷線超時自動出牌使用）
- */
-function autoArrangeCards(cards13) {
-  // 依點數大到小排序
-  const sorted = [...cards13].sort((a, b) => b.rank - a.rank);
-  // 簡單將最大的放尾墩、次大放中墩、最小放頭墩，並經過 resolveFoulsAndArrange 確保絕不倒水
-  const rawBack = sorted.slice(0, 5);
-  const rawMiddle = sorted.slice(5, 10);
-  const rawFront = sorted.slice(10, 13);
-  return resolveFoulsAndArrange(rawFront, rawMiddle, rawBack);
-}
-
 module.exports = {
   FRONT_RANK,
   FIVE_RANK,
@@ -640,8 +603,5 @@ module.exports = {
   compareEvaluated,
   compareFrontVsFive,
   resolveFoulsAndArrange,
-  evaluateSpecialBonuses,
-  evaluateJackpot,
-  calculateRoundScores,
-  autoArrangeCards
+  calculateRoundScores
 };
