@@ -1,8 +1,7 @@
 /**
  * 牌組生成與真實洗牌模組
- * - 3 人：標準 52 張（無加花色、無彩金，每人發 13 張）
- * - 4 人（標準無彩金模式）：標準 52 張（每人發 13 張）
- * - 4 人（蒼龍彩金模式）：52 張 + 額外 1 組黑桃 13 張 = 65 張（每人發 16 張棄 3 張 + 切 1 張彩金牌）
+ * - 3～4 人（標準無彩金模式）：標準 52 張（每人發 13 張）
+ * - 3～4 人（蒼龍彩金模式）：52 張 + 額外 1 組黑桃 13 張 = 65 張（每人發 16 張棄 3 張 + 切 1 張彩金牌）
  * - 5 人：52 張 + 額外 1 組黑桃 13 張 = 65 張（無彩金，每人發 13 張）
  * - 6 人：52 張 + 額外 2 組花色（黑桃、紅心各 13 張）= 78 張（無彩金，每人發 13 張）
  */
@@ -46,11 +45,11 @@ function createSuitSet(suit, deckIndex) {
 }
 
 /**
- * 依據玩家人數與是否開啟 4 人彩金加花色模式建立完整牌組
+ * 依據玩家人數與是否開啟彩金加花色模式建立完整牌組
  * @param {number} playerCount 3 ~ 6
- * @param {boolean} fourPlayerJackpotMode 4人局是否啟用加花色彩金模式
+ * @param {boolean} jackpotMode 3~4人局是否啟用加花色彩金模式
  */
-function buildDeck(playerCount, fourPlayerJackpotMode = true) {
+function buildDeck(playerCount, jackpotMode = true) {
   let cards = [];
   let extraSuitsUsed = [];
   let jackpotActive = false;
@@ -61,8 +60,8 @@ function buildDeck(playerCount, fourPlayerJackpotMode = true) {
     cards.push(...createSuitSet(suit, 1));
   });
 
-  if (playerCount === 4 && fourPlayerJackpotMode) {
-    // 4 人蒼龍彩金版：加 1 組黑桃（65張），每人發 16 張，切 1 張彩金
+  if ((playerCount === 3 || playerCount === 4) && jackpotMode) {
+    // 3~4 人蒼龍彩金版：加 1 組黑桃（65張），每人發 16 張，切 1 張彩金
     const spade = SUITS[0];
     extraSuitsUsed.push(spade.symbol + spade.name);
     cards.push(...createSuitSet(spade, 2));
@@ -90,9 +89,6 @@ function buildDeck(playerCount, fourPlayerJackpotMode = true) {
   };
 }
 
-/**
- * 使用密碼學安全亂數進行 Fisher-Yates 洗牌
- */
 function shuffleDeck(cards) {
   const arr = [...cards];
   for (let i = arr.length - 1; i > 0; i--) {
