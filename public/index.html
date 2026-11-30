@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>台灣十三支－蒼龍彩金多人連線對戰</title>
-  <link rel="stylesheet" href="style.css?v=20261203" />
+  <link rel="stylesheet" href="style.css?v=20261204" />
 </head>
 <body>
   <div id="rotateHint" class="rotate-hint">
@@ -40,7 +40,7 @@
           <h3>🏠 建立新房間</h3>
           <label for="selectTableMode">選擇人數與牌組模式</label>
           <select id="selectTableMode">
-            <option value="3_jackpot">3 人桌（65張加黑桃・發16棄3・彩金開啟）</option>
+            <option value="3_jackpot">3 人桌（52張牌・不加花色・彩金開啟）</option>
             <option value="3_standard">3 人桌（52張牌・不加花色・無彩金）</option>
             <option value="4_jackpot" selected>4 人桌（65張加黑桃・發16棄3・彩金開啟）</option>
             <option value="4_standard">4 人桌（52張牌・不加花色・無彩金）</option>
@@ -73,12 +73,12 @@
           <div>本桌規則：<strong id="displayJackpotStatus">彩金開啟</strong></div>
           <div id="hostTableControl" class="hidden" style="margin-top:6px;">
             <select id="waitingChangeTableMode">
-              <option value="3_jackpot">切換：3 人桌（65張蒼龍彩金）</option>
-              <option value="3_standard">切換：3 人桌（52張無彩金）</option>
+              <option value="3_jackpot">切換：3 人桌（52張・彩金開啟）</option>
+              <option value="3_standard">切換：3 人桌（52張・無彩金）</option>
               <option value="4_jackpot">切換：4 人桌（65張蒼龍彩金）</option>
-              <option value="4_standard">切換：4 人桌（52張無彩金）</option>
-              <option value="5_standard">切換：5 人桌（65張無彩金）</option>
-              <option value="6_standard">切換：6 人桌（78張無彩金）</option>
+              <option value="4_standard">切換：4 人桌（52張・無彩金）</option>
+              <option value="5_standard">切換：5 人桌（65張・無彩金）</option>
+              <option value="6_standard">切換：6 人桌（78張・無彩金）</option>
             </select>
           </div>
         </div>
@@ -196,6 +196,6 @@
   </main>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?v=20261203"></script>
+  <script src="app.js?v=20261204"></script>
 </body>
 </html>
