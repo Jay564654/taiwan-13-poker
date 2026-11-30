@@ -1,5 +1,5 @@
 /**
- * 台灣十三支多人連線前端控制邏輯 (手機/平板/電腦全平台 Pointer 觸控與點擊修復版)
+ * 台灣十三支多人連線前端控制邏輯 (手機/平板/電腦 100% 順暢放牌版)
  */
 const socket = io();
 
@@ -40,6 +40,7 @@ function showToast(msg, duration = 2600) {
 window.addEventListener('DOMContentLoaded', () => {
   if (state.nickname) document.getElementById('inputNickname').value = state.nickname;
   if (state.roomCode) document.getElementById('inputRoomCode').value = state.roomCode;
+  initLaneControls();
 });
 
 socket.on('connect', () => {
@@ -248,22 +249,65 @@ function renderGameSidebar(room) {
   }
 }
 
-// ==================== 全平台 Pointer 統一引擎（同時支援點擊選牌與手指/滑鼠直接拖曳） ====================
+// ==================== 雙重保證放牌引擎（點擊牌墩 / 專屬放入按鈕 / 手指直接拖曳） ====================
 let activeDrag = null;
+
+function initLaneControls() {
+  document.querySelectorAll('.lane-row').forEach(row => {
+    const lane = row.dataset.lane;
+
+    // 1. 支援手機觸控與電腦滑鼠點擊整行牌墩放入已選取卡牌
+    const handleLaneSelect = (e) => {
+      // 若點擊到牌墩內已存在的撲克牌，由撲克牌自己處理退回事件
+      if (e.target.closest('.poker-card')) return;
+      if (state.selectedCardIds.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        assignMultipleCardsToLane([...state.selectedCardIds], lane);
+      }
+    };
+
+    row.addEventListener('click', handleLaneSelect);
+    row.addEventListener('touchend', (e) => {
+      if (!activeDrag && state.selectedCardIds.length > 0 && !e.target.closest('.poker-card')) {
+        handleLaneSelect(e);
+      }
+    });
+
+    // 2. 在每個牌墩右側動態加入一顆顯眼的「放入」按鈕，手機單手更好按
+    if (!row.querySelector('.btn-put-lane')) {
+      const putBtn = document.createElement('button');
+      putBtn.type = 'button';
+      putBtn.className = 'btn btn-primary btn-put-lane';
+      putBtn.textContent = '放入';
+      putBtn.style.padding = '8px 14px';
+      putBtn.style.fontSize = '13px';
+      putBtn.style.flexShrink = '0';
+      putBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (state.selectedCardIds.length === 0) {
+          showToast('請先點選下方手牌（可多選）');
+          return;
+        }
+        assignMultipleCardsToLane([...state.selectedCardIds], lane);
+      });
+      row.appendChild(putBtn);
+    }
+  });
+}
 
 function createCardElement(card, inLane = null) {
   const isSelected = state.selectedCardIds.includes(card.id);
   const el = document.createElement('div');
   el.className = `poker-card ${card.color} ${isSelected ? 'selected' : ''}`;
   el.dataset.cardId = card.id;
-  // 確保內部文字不會攔截點擊與觸控事件
   el.innerHTML = `
     <div class="card-top" style="pointer-events:none;">${card.label}<br>${card.suitSymbol}</div>
     <div class="card-center" style="pointer-events:none;">${card.suitSymbol}</div>
   `;
 
   if (!state.hasSubmitted) {
-    el.style.touchAction = 'none'; // 允許手指在卡牌上自由滑動拖曳，不觸發瀏覽器捲動
+    el.style.touchAction = 'none';
 
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
@@ -283,13 +327,11 @@ function createCardElement(card, inLane = null) {
   return el;
 }
 
-// 全域監聽手指/滑鼠移動與放開，確保拖曳出卡牌邊界也不會斷掉
 window.addEventListener('pointermove', (e) => {
   if (!activeDrag) return;
   const dx = e.clientX - activeDrag.startX;
   const dy = e.clientY - activeDrag.startY;
 
-  // 移動超過 8px 判定為「拖曳拉牌」
   if (!activeDrag.moved && Math.hypot(dx, dy) > 8) {
     activeDrag.moved = true;
     const ghost = activeDrag.sourceEl.cloneNode(true);
@@ -318,14 +360,12 @@ window.addEventListener('pointerup', (e) => {
   if (drag.ghost) drag.ghost.remove();
   if (drag.sourceEl) drag.sourceEl.style.opacity = '1';
 
-  // 情況 A：沒有移動（純點擊卡牌）
+  // 情況 A：純點擊卡牌（未拖曳）
   if (!drag.moved) {
     if (drag.inLane) {
-      // 點擊牌墩上的牌 -> 退回下方手牌區
       removeCardFromLanes(drag.cardId);
       renderBoard();
     } else {
-      // 點擊下方手牌 -> 選取 / 取消選取（支援多選）
       if (state.selectedCardIds.includes(drag.cardId)) {
         state.selectedCardIds = state.selectedCardIds.filter(id => id !== drag.cardId);
       } else {
@@ -336,19 +376,20 @@ window.addEventListener('pointerup', (e) => {
     return;
   }
 
-  // 情況 B：手指/滑鼠拖曳拉到目標位置放開
-  const targetEl = document.elementFromPoint(e.clientX, e.clientY);
-  const laneRow = targetEl ? targetEl.closest('.lane-row') : null;
-  const poolArea = targetEl ? targetEl.closest('#unassignedPool') : null;
-
-  if (laneRow && laneRow.dataset.lane) {
+  // 情況 B：手指/滑鼠拖曳拉到目標位置放開（使用座標矩形碰撞偵測，100% 精準命中！）
+  const dropLane = detectLaneByCoordinates(e.clientX, e.clientY);
+  if (dropLane) {
     const idsToMove = state.selectedCardIds.includes(drag.cardId)
       ? [...state.selectedCardIds]
       : [drag.cardId];
-    assignMultipleCardsToLane(idsToMove, laneRow.dataset.lane);
-  } else if (poolArea && drag.inLane) {
-    removeCardFromLanes(drag.cardId);
-    renderBoard();
+    assignMultipleCardsToLane(idsToMove, dropLane);
+  } else if (drag.inLane) {
+    // 若拖出牌墩放開，則退回下方手牌區
+    const poolRect = document.getElementById('unassignedPool')?.getBoundingClientRect();
+    if (poolRect && e.clientY >= poolRect.top - 20) {
+      removeCardFromLanes(drag.cardId);
+      renderBoard();
+    }
   }
 });
 
@@ -359,6 +400,18 @@ window.addEventListener('pointercancel', () => {
     activeDrag = null;
   }
 });
+
+// 透過座標範圍精準判定放開位置屬於頭墩、中墩或尾墩
+function detectLaneByCoordinates(x, y) {
+  const rows = document.querySelectorAll('.lane-row');
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect();
+    if (x >= rect.left - 10 && x <= rect.right + 10 && y >= rect.top - 8 && y <= rect.bottom + 8) {
+      return row.dataset.lane;
+    }
+  }
+  return null;
+}
 
 function removeCardFromLanes(cardId) {
   state.frontIds = state.frontIds.filter(id => id !== cardId);
@@ -391,17 +444,8 @@ function assignMultipleCardsToLane(cardIds, targetLane) {
   }
 }
 
-// 點擊上方的「頭墩 / 中墩 / 尾墩」整行區域，即可把已選取的手牌一次放進去
-document.querySelectorAll('.lane-row').forEach(row => {
-  const lane = row.dataset.lane;
-  row.addEventListener('click', () => {
-    if (state.selectedCardIds.length > 0) {
-      assignMultipleCardsToLane([...state.selectedCardIds], lane);
-    }
-  });
-});
-
 function renderBoard() {
+  initLaneControls();
   const cardMap = new Map(state.hand.map(c => [c.id, c]));
 
   renderLaneSlots('slotsFront', state.frontIds, 3, 'front', cardMap);
@@ -414,6 +458,12 @@ function renderBoard() {
   poolEl.innerHTML = '';
   unassignedCards.forEach(c => {
     poolEl.appendChild(createCardElement(c, null));
+  });
+
+  // 更新每個牌墩右側「放入」按鈕的提示狀態
+  document.querySelectorAll('.btn-put-lane').forEach(btn => {
+    btn.disabled = state.hasSubmitted;
+    btn.textContent = state.selectedCardIds.length > 0 ? `放入(${state.selectedCardIds.length})` : '放入';
   });
 
   const totalAssigned = assignedSet.size;
