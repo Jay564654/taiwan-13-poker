@@ -1,26 +1,22 @@
 /**
- * 台灣十三支多人連線前端控制邏輯
- * - 支援點擊選牌放入頭/中/尾墩，也支援滑鼠與觸控拖曳放牌
- * - 支援頁面重新整理或短暫斷線後自動攜帶 playerId 與 roomCode 恢復牌局狀態
+ * 台灣十三支多人連線前端控制邏輯 (手機/平板/電腦全平台 Pointer 觸控與點擊修復版)
  */
 const socket = io();
 
-// 應用程式狀態
 const state = {
   playerId: localStorage.getItem('poker13_playerId') || null,
   roomCode: localStorage.getItem('poker13_roomCode') || null,
   nickname: localStorage.getItem('poker13_nickname') || '',
   room: null,
-  hand: [],           // 完整 13 張手牌物件
-  frontIds: [],       // 頭墩 3 張 cardId
-  middleIds: [],      // 中墩 5 張 cardId
-  backIds: [],        // 尾墩 5 張 cardId
-  selectedCardId: null,
+  hand: [],
+  frontIds: [],
+  middleIds: [],
+  backIds: [],
+  selectedCardIds: [],
   hasSubmitted: false,
   submittedArrangement: null
 };
 
-// DOM 快取
 const screens = {
   lobby: document.getElementById('screenLobby'),
   waiting: document.getElementById('screenWaiting'),
@@ -33,7 +29,7 @@ function showScreen(name) {
   screens[name].classList.add('active');
 }
 
-function showToast(msg, duration = 3000) {
+function showToast(msg, duration = 2600) {
   const toast = document.getElementById('toast');
   toast.textContent = msg;
   toast.classList.remove('hidden');
@@ -41,18 +37,12 @@ function showToast(msg, duration = 3000) {
   toast._timer = setTimeout(() => toast.classList.add('hidden'), duration);
 }
 
-// 初始化預設暱稱與自動重連
 window.addEventListener('DOMContentLoaded', () => {
-  if (state.nickname) {
-    document.getElementById('inputNickname').value = state.nickname;
-  }
-  if (state.roomCode) {
-    document.getElementById('inputRoomCode').value = state.roomCode;
-  }
+  if (state.nickname) document.getElementById('inputNickname').value = state.nickname;
+  if (state.roomCode) document.getElementById('inputRoomCode').value = state.roomCode;
 });
 
 socket.on('connect', () => {
-  // 若瀏覽器存有先前的房號與玩家ID，自動嘗試重新連線恢復狀態
   if (state.roomCode && state.playerId) {
     socket.emit('join_room', {
       roomCode: state.roomCode,
@@ -62,7 +52,6 @@ socket.on('connect', () => {
       if (res.ok && res.reconnected) {
         showToast('已自動重新連線並恢復遊戲狀態！');
       } else if (!res.ok) {
-        // 房間已不存在則清除舊紀錄
         localStorage.removeItem('poker13_roomCode');
         state.roomCode = null;
       }
@@ -70,7 +59,7 @@ socket.on('connect', () => {
   }
 });
 
-// ==================== 大廳操作 ====================
+// ==================== 大廳與等待室操作 ====================
 document.getElementById('btnCreateRoom').addEventListener('click', () => {
   const nickname = document.getElementById('inputNickname').value.trim();
   const maxPlayers = Number(document.getElementById('selectMaxPlayers').value);
@@ -112,7 +101,6 @@ document.getElementById('btnLeaveRoom').addEventListener('click', () => {
   location.reload();
 });
 
-// ==================== 等待室操作 ====================
 document.getElementById('displayRoomCode').addEventListener('click', () => {
   if (!state.roomCode) return;
   navigator.clipboard?.writeText(state.roomCode);
@@ -121,9 +109,7 @@ document.getElementById('displayRoomCode').addEventListener('click', () => {
 
 document.getElementById('btnToggleReady').addEventListener('click', () => {
   socket.emit('toggle_ready', {}, (res) => {
-    if (res && res.ok) {
-      showToast(res.isReady ? '已切換為準備完成' : '已取消準備');
-    }
+    if (res && res.ok) showToast(res.isReady ? '已切換為準備完成' : '已取消準備');
   });
 });
 
@@ -145,11 +131,9 @@ document.getElementById('btnNextRound').addEventListener('click', () => {
   });
 });
 
-// ==================== 接收伺服器廣播狀態 ====================
+// ==================== 接收伺服器狀態 ====================
 socket.on('room_state', (room) => {
   state.room = room;
-
-  // 更新頂部資訊列
   document.getElementById('topRoomInfo').classList.remove('hidden');
   document.getElementById('headerRoomCode').textContent = room.roomCode;
   document.getElementById('headerRound').textContent = room.roundNumber;
@@ -180,17 +164,14 @@ socket.on('personal_state', (data) => {
     state.middleIds = data.submittedArrangement.middle.map(c => c.id);
     state.backIds = data.submittedArrangement.back.map(c => c.id);
   } else if (isNewDeal) {
-    // 新一局發牌，清空三墩
     state.frontIds = [];
     state.middleIds = [];
     state.backIds = [];
-    state.selectedCardId = null;
+    state.selectedCardIds = [];
   }
-
   renderBoard();
 });
 
-// ==================== 渲染等待室 ====================
 function renderWaitingRoom(room) {
   document.getElementById('displayRoomCode').textContent = room.roomCode;
   document.getElementById('displayMaxPlayers').textContent = room.maxPlayers;
@@ -205,8 +186,7 @@ function renderWaitingRoom(room) {
     hostCtrl.classList.remove('hidden');
     document.getElementById('waitingChangeMaxPlayers').value = String(room.maxPlayers);
     startBtn.classList.remove('hidden');
-    const allReady = room.players.length >= 3 && room.players.every(p => p.isReady);
-    startBtn.disabled = !allReady;
+    startBtn.disabled = !(room.players.length >= 3 && room.players.every(p => p.isReady));
   } else {
     hostCtrl.classList.add('hidden');
     startBtn.classList.add('hidden');
@@ -235,7 +215,6 @@ function renderWaitingRoom(room) {
   });
 }
 
-// ==================== 渲染遊戲排牌區 ====================
 function renderGameSidebar(room) {
   const listEl = document.getElementById('gamePlayersStatus');
   listEl.innerHTML = '';
@@ -246,7 +225,6 @@ function renderGameSidebar(room) {
       ? '<span class="status-done">✔ 已排好</span>'
       : '<span class="status-thinking">排牌中...</span>';
     if (!p.isConnected) statusHtml = '<span class="status-offline">斷線中</span>';
-
     row.innerHTML = `<span>${escapeHtml(p.nickname)}</span>${statusHtml}`;
     listEl.appendChild(row);
   });
@@ -270,36 +248,117 @@ function renderGameSidebar(room) {
   }
 }
 
+// ==================== 全平台 Pointer 統一引擎（同時支援點擊選牌與手指/滑鼠直接拖曳） ====================
+let activeDrag = null;
+
 function createCardElement(card, inLane = null) {
+  const isSelected = state.selectedCardIds.includes(card.id);
   const el = document.createElement('div');
-  el.className = `poker-card ${card.color} ${state.selectedCardId === card.id ? 'selected' : ''}`;
-  el.draggable = !state.hasSubmitted;
+  el.className = `poker-card ${card.color} ${isSelected ? 'selected' : ''}`;
   el.dataset.cardId = card.id;
+  // 確保內部文字不會攔截點擊與觸控事件
   el.innerHTML = `
-    <div class="card-top">${card.label}<br>${card.suitSymbol}</div>
-    <div class="card-center">${card.suitSymbol}</div>
+    <div class="card-top" style="pointer-events:none;">${card.label}<br>${card.suitSymbol}</div>
+    <div class="card-center" style="pointer-events:none;">${card.suitSymbol}</div>
   `;
 
   if (!state.hasSubmitted) {
-    // 點擊操作：若牌在牌墩上，點擊直接退回待分配區；若在待分配區，點擊選取/取消選取
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (inLane) {
-        removeCardFromLanes(card.id);
-        renderBoard();
-      } else {
-        state.selectedCardId = state.selectedCardId === card.id ? null : card.id;
-        renderBoard();
-      }
-    });
+    el.style.touchAction = 'none'; // 允許手指在卡牌上自由滑動拖曳，不觸發瀏覽器捲動
 
-    // 拖曳開始
-    el.addEventListener('dragstart', (e) => {
-      e.dataTransfer.setData('text/plain', card.id);
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.stopPropagation();
+
+      activeDrag = {
+        cardId: card.id,
+        inLane,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        ghost: null,
+        sourceEl: el
+      };
     });
   }
   return el;
 }
+
+// 全域監聽手指/滑鼠移動與放開，確保拖曳出卡牌邊界也不會斷掉
+window.addEventListener('pointermove', (e) => {
+  if (!activeDrag) return;
+  const dx = e.clientX - activeDrag.startX;
+  const dy = e.clientY - activeDrag.startY;
+
+  // 移動超過 8px 判定為「拖曳拉牌」
+  if (!activeDrag.moved && Math.hypot(dx, dy) > 8) {
+    activeDrag.moved = true;
+    const ghost = activeDrag.sourceEl.cloneNode(true);
+    ghost.style.position = 'fixed';
+    ghost.style.zIndex = '99999';
+    ghost.style.pointerEvents = 'none';
+    ghost.style.opacity = '0.92';
+    ghost.style.transform = 'scale(1.15)';
+    ghost.style.boxShadow = '0 10px 25px rgba(0,0,0,0.6)';
+    document.body.appendChild(ghost);
+    activeDrag.ghost = ghost;
+    activeDrag.sourceEl.style.opacity = '0.35';
+  }
+
+  if (activeDrag.moved && activeDrag.ghost) {
+    activeDrag.ghost.style.left = `${e.clientX - 24}px`;
+    activeDrag.ghost.style.top = `${e.clientY - 34}px`;
+  }
+});
+
+window.addEventListener('pointerup', (e) => {
+  if (!activeDrag) return;
+  const drag = activeDrag;
+  activeDrag = null;
+
+  if (drag.ghost) drag.ghost.remove();
+  if (drag.sourceEl) drag.sourceEl.style.opacity = '1';
+
+  // 情況 A：沒有移動（純點擊卡牌）
+  if (!drag.moved) {
+    if (drag.inLane) {
+      // 點擊牌墩上的牌 -> 退回下方手牌區
+      removeCardFromLanes(drag.cardId);
+      renderBoard();
+    } else {
+      // 點擊下方手牌 -> 選取 / 取消選取（支援多選）
+      if (state.selectedCardIds.includes(drag.cardId)) {
+        state.selectedCardIds = state.selectedCardIds.filter(id => id !== drag.cardId);
+      } else {
+        state.selectedCardIds.push(drag.cardId);
+      }
+      renderBoard();
+    }
+    return;
+  }
+
+  // 情況 B：手指/滑鼠拖曳拉到目標位置放開
+  const targetEl = document.elementFromPoint(e.clientX, e.clientY);
+  const laneRow = targetEl ? targetEl.closest('.lane-row') : null;
+  const poolArea = targetEl ? targetEl.closest('#unassignedPool') : null;
+
+  if (laneRow && laneRow.dataset.lane) {
+    const idsToMove = state.selectedCardIds.includes(drag.cardId)
+      ? [...state.selectedCardIds]
+      : [drag.cardId];
+    assignMultipleCardsToLane(idsToMove, laneRow.dataset.lane);
+  } else if (poolArea && drag.inLane) {
+    removeCardFromLanes(drag.cardId);
+    renderBoard();
+  }
+});
+
+window.addEventListener('pointercancel', () => {
+  if (activeDrag) {
+    if (activeDrag.ghost) activeDrag.ghost.remove();
+    if (activeDrag.sourceEl) activeDrag.sourceEl.style.opacity = '1';
+    activeDrag = null;
+  }
+});
 
 function removeCardFromLanes(cardId) {
   state.frontIds = state.frontIds.filter(id => id !== cardId);
@@ -307,50 +366,48 @@ function removeCardFromLanes(cardId) {
   state.backIds = state.backIds.filter(id => id !== cardId);
 }
 
-function assignCardToLane(cardId, targetLane) {
-  if (state.hasSubmitted || !cardId) return;
+function assignMultipleCardsToLane(cardIds, targetLane) {
+  if (state.hasSubmitted || !cardIds || cardIds.length === 0) return;
   const limits = { front: 3, middle: 5, back: 5 };
   const targetArr =
     targetLane === 'front' ? state.frontIds :
     targetLane === 'middle' ? state.middleIds : state.backIds;
 
-  if (targetArr.includes(cardId)) return;
-  if (targetArr.length >= limits[targetLane]) {
-    showToast(`${targetLane === 'front' ? '頭墩' : targetLane === 'middle' ? '中墩' : '尾墩'}已滿`);
-    return;
+  let movedCount = 0;
+  for (const id of cardIds) {
+    if (targetArr.includes(id)) continue;
+    if (targetArr.length >= limits[targetLane]) {
+      showToast(`${targetLane === 'front' ? '頭墩' : targetLane === 'middle' ? '中墩' : '尾墩'}已滿（最多 ${limits[targetLane]} 張）`);
+      break;
+    }
+    removeCardFromLanes(id);
+    targetArr.push(id);
+    movedCount++;
   }
 
-  removeCardFromLanes(cardId);
-  targetArr.push(cardId);
-  state.selectedCardId = null;
-  renderBoard();
+  if (movedCount > 0) {
+    state.selectedCardIds = [];
+    renderBoard();
+  }
 }
 
-// 綁定三墩點擊放牌與拖曳放牌事件
+// 點擊上方的「頭墩 / 中墩 / 尾墩」整行區域，即可把已選取的手牌一次放進去
 document.querySelectorAll('.lane-row').forEach(row => {
   const lane = row.dataset.lane;
   row.addEventListener('click', () => {
-    if (state.selectedCardId) {
-      assignCardToLane(state.selectedCardId, lane);
+    if (state.selectedCardIds.length > 0) {
+      assignMultipleCardsToLane([...state.selectedCardIds], lane);
     }
-  });
-  row.addEventListener('dragover', (e) => e.preventDefault());
-  row.addEventListener('drop', (e) => {
-    e.preventDefault();
-    const cardId = e.dataTransfer.getData('text/plain');
-    assignCardToLane(cardId, lane);
   });
 });
 
 function renderBoard() {
   const cardMap = new Map(state.hand.map(c => [c.id, c]));
 
-  // 渲染頭、中、尾三墩
   renderLaneSlots('slotsFront', state.frontIds, 3, 'front', cardMap);
   renderLaneSlots('slotsMiddle', state.middleIds, 5, 'middle', cardMap);
   renderLaneSlots('slotsBack', state.backIds, 5, 'back', cardMap);
 
-  // 渲染底部未分配手牌池
   const assignedSet = new Set([...state.frontIds, ...state.middleIds, ...state.backIds]);
   const unassignedCards = state.hand.filter(c => !assignedSet.has(c.id));
   const poolEl = document.getElementById('unassignedPool');
@@ -359,7 +416,6 @@ function renderBoard() {
     poolEl.appendChild(createCardElement(c, null));
   });
 
-  // 更新確認按鈕狀態
   const totalAssigned = assignedSet.size;
   const submitBtn = document.getElementById('btnSubmitHand');
   if (state.hasSubmitted) {
@@ -370,7 +426,6 @@ function renderBoard() {
     submitBtn.textContent = `確認排牌 (${totalAssigned}/13)`;
   }
 
-  // 顯示倒水自動互換提示
   const swapBanner = document.getElementById('swapNoticeBanner');
   if (state.hasSubmitted && state.submittedArrangement && state.submittedArrangement.wasSwapped) {
     swapBanner.classList.remove('hidden');
@@ -379,7 +434,6 @@ function renderBoard() {
     swapBanner.classList.add('hidden');
   }
 
-  // 向後端請求即時牌型名稱預覽
   socket.emit('preview_hand', {
     frontIds: state.frontIds,
     middleIds: state.middleIds,
@@ -407,7 +461,6 @@ function renderLaneSlots(containerId, cardIds, maxSlots, laneName, cardMap) {
   }
 }
 
-// 排序與快捷按鈕
 document.getElementById('btnSortRank').addEventListener('click', () => {
   state.hand.sort((a, b) => b.rank - a.rank || b.suitOrder - a.suitOrder);
   renderBoard();
@@ -423,7 +476,7 @@ document.getElementById('btnClearLanes').addEventListener('click', () => {
   state.frontIds = [];
   state.middleIds = [];
   state.backIds = [];
-  state.selectedCardId = null;
+  state.selectedCardIds = [];
   renderBoard();
 });
 
@@ -433,6 +486,7 @@ document.getElementById('btnSmartFill').addEventListener('click', () => {
   state.backIds = sorted.slice(0, 5).map(c => c.id);
   state.middleIds = sorted.slice(5, 10).map(c => c.id);
   state.frontIds = sorted.slice(10, 13).map(c => c.id);
+  state.selectedCardIds = [];
   renderBoard();
 });
 
@@ -485,7 +539,6 @@ function renderResultScreen(room) {
     tbody.appendChild(tr);
   });
 
-  // 渲染各玩家攤牌與頭中尾詳細對戰結果
   const grid = document.getElementById('playersShowdownGrid');
   grid.innerHTML = '';
 
@@ -525,18 +578,9 @@ function renderMiniCards(cards) {
   return cards.map(c => `<span class="mini-card ${c.color}">${c.suitSymbol}${c.label}</span>`).join(' ');
 }
 
-function sym(v) {
-  return v === 1 ? '勝' : (v === -1 ? '負' : '平');
-}
-
-function formatSigned(n) {
-  return n > 0 ? `+${n}` : `${n}`;
-}
-
-function scoreClass(n) {
-  return n > 0 ? 'pos-score' : (n < 0 ? 'neg-score' : '');
-}
-
+function sym(v) { return v === 1 ? '勝' : (v === -1 ? '負' : '平'); }
+function formatSigned(n) { return n > 0 ? `+${n}` : `${n}`; }
+function scoreClass(n) { return n > 0 ? 'pos-score' : (n < 0 ? 'neg-score' : ''); }
 function escapeHtml(str) {
   return String(str).replace(/[&<>"']/g, m => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
