@@ -28,13 +28,13 @@ function showToast(msg, ms = 2500) {
 function parseTableMode(val) {
   const [numStr, mode] = String(val || '4_jackpot').split('_');
   const maxPlayers = Number(numStr);
-  const fourPlayerJackpotMode = maxPlayers === 4 && mode === 'jackpot';
-  return { maxPlayers, fourPlayerJackpotMode };
+  const jackpotMode = (maxPlayers === 3 || maxPlayers === 4) && mode === 'jackpot';
+  return { maxPlayers, jackpotMode };
 }
 
 function encodeTableMode(room) {
-  if (room.maxPlayers === 4) {
-    return room.fourPlayerJackpotMode ? '4_jackpot' : '4_standard';
+  if (room.maxPlayers === 3 || room.maxPlayers === 4) {
+    return room.jackpotMode ? `${room.maxPlayers}_jackpot` : `${room.maxPlayers}_standard`;
   }
   return `${room.maxPlayers}_standard`;
 }
@@ -56,9 +56,9 @@ socket.on('connect', () => {
 
 $('btnCreateRoom').onclick = () => {
   const nickname = $('inputNickname').value.trim();
-  const { maxPlayers, fourPlayerJackpotMode } = parseTableMode($('selectTableMode').value);
+  const { maxPlayers, jackpotMode } = parseTableMode($('selectTableMode').value);
   if (!nickname) return showToast('請輸入遊戲暱稱');
-  socket.emit('create_room', { nickname, maxPlayers, fourPlayerJackpotMode, playerId: state.playerId }, (res) => {
+  socket.emit('create_room', { nickname, maxPlayers, jackpotMode, playerId: state.playerId }, (res) => {
     if (!res.ok) return showToast(res.error);
     saveSession(res.playerId, res.roomCode, nickname);
   });
@@ -85,8 +85,8 @@ $('btnLeaveRoom').onclick = () => { localStorage.removeItem('poker13_roomCode');
 $('displayRoomCode').onclick = () => { navigator.clipboard?.writeText(state.roomCode); showToast(`已複製房號：${state.roomCode}`); };
 $('btnToggleReady').onclick = () => socket.emit('toggle_ready', {}, (r) => r?.ok && showToast(r.isReady ? '已準備' : '已取消準備'));
 $('waitingChangeTableMode').onchange = (e) => {
-  const { maxPlayers, fourPlayerJackpotMode } = parseTableMode(e.target.value);
-  socket.emit('change_max_players', { maxPlayers, fourPlayerJackpotMode }, (r) => r && !r.ok && showToast(r.error));
+  const { maxPlayers, jackpotMode } = parseTableMode(e.target.value);
+  socket.emit('change_max_players', { maxPlayers, jackpotMode }, (r) => r && !r.ok && showToast(r.error));
 };
 $('btnStartGame').onclick = () => socket.emit('start_game', {}, (r) => r && !r.ok && showToast(r.error));
 $('btnNextRound').onclick = () => socket.emit('start_game', {}, (r) => r && !r.ok && showToast(r.error));
