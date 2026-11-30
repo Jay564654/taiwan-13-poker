@@ -42,7 +42,7 @@ function generateRoomCode() {
 }
 
 function isJackpotRoom(room) {
-  return room.maxPlayers === 4 && Boolean(room.fourPlayerJackpotMode);
+  return (room.maxPlayers === 3 || room.maxPlayers === 4) && Boolean(room.jackpotMode);
 }
 
 function getPublicRoomState(room) {
@@ -51,8 +51,8 @@ function getPublicRoomState(room) {
     roomCode: room.roomCode,
     hostPlayerId: room.hostPlayerId,
     maxPlayers: room.maxPlayers,
-    fourPlayerJackpotMode: Boolean(room.fourPlayerJackpotMode),
-    status: room.status, // 'WAITING' | 'PLAYING' | 'RESULT'
+    jackpotMode: Boolean(room.jackpotMode),
+    status: room.status,
     roundNumber: room.roundNumber,
     deckInfo: room.deckInfo,
     jackpotEnabled: jpEnabled,
@@ -85,13 +85,10 @@ function broadcastRoomState(room) {
   io.to(room.roomCode).emit('room_state', getPublicRoomState(room));
 }
 
-/**
- * 開始發牌與新一局遊戲
- */
 function startNewRound(room) {
   const playerCount = room.players.length;
-  const useFourPlayerJackpot = playerCount === 4 && Boolean(room.fourPlayerJackpotMode);
-  const { cards, extraSuitsUsed, jackpotActive, cardsPerPlayer } = buildDeck(playerCount, useFourPlayerJackpot);
+  const useJackpot = (playerCount === 3 || playerCount === 4) && Boolean(room.jackpotMode);
+  const { cards, extraSuitsUsed, jackpotActive, cardsPerPlayer } = buildDeck(playerCount, useJackpot);
   const shuffled = shuffleDeck(cards);
 
   room.roundNumber += 1;
@@ -100,7 +97,6 @@ function startNewRound(room) {
 
   let jackpotCard = null;
   if (jackpotActive) {
-    // 65 張牌發給 4 人各 16 張（共 64 張），最後第 65 張切牌作為本局彩金牌
     const cutIndex = playerCount * cardsPerPlayer;
     jackpotCard = shuffled[cutIndex] || shuffled[shuffled.length - 1];
   }
@@ -147,8 +143,7 @@ app.get('/api/rules', (req, res) => {
 });
 
 io.on('connection', (socket) => {
-  // 1. 建立房間
-  socket.on('create_room', ({ nickname, maxPlayers, fourPlayerJackpotMode, playerId }, callback) => {
+  socket.on('create_room', ({ nickname, maxPlayers, jackpotMode, fourPlayerJackpotMode, playerId }, callback) => {
     try {
       const cleanName = String(nickname || '').trim().slice(0, 12);
       if (!cleanName) return callback({ ok: false, error: '請輸入遊戲暱稱' });
@@ -158,6 +153,7 @@ io.on('connection', (socket) => {
         return callback({ ok: false, error: '人數設定必須為 3～6 人' });
       }
 
+      const rawJp = jackpotMode !== undefined ? jackpotMode : fourPlayerJackpotMode;
       const roomCode = generateRoomCode();
       const pid = playerId || crypto.randomUUID();
 
@@ -178,7 +174,7 @@ io.on('connection', (socket) => {
         roomCode,
         hostPlayerId: pid,
         maxPlayers: tableSize,
-        fourPlayerJackpotMode: tableSize === 4 ? (fourPlayerJackpotMode !== false) : false,
+        jackpotMode: (tableSize === 3 || tableSize === 4) ? (rawJp !== false) : false,
         status: 'WAITING',
         roundNumber: 0,
         players: [hostPlayer],
@@ -198,7 +194,6 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 2. 加入房間或斷線重連
   socket.on('join_room', ({ roomCode, nickname, playerId }, callback) => {
     try {
       const code = String(roomCode || '').trim().toUpperCase();
@@ -260,7 +255,6 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 3. 玩家切換準備狀態
   socket.on('toggle_ready', (_, callback) => {
     const { roomCode, playerId } = socket.data || {};
     const room = rooms.get(roomCode);
@@ -274,8 +268,7 @@ io.on('connection', (socket) => {
     if (callback) callback({ ok: true, isReady: player.isReady });
   });
 
-  // 4. 房主變更人數與 4 人彩金設定
-  socket.on('change_max_players', ({ maxPlayers, fourPlayerJackpotMode }, callback) => {
+  socket.on('change_max_players', ({ maxPlayers, jackpotMode, fourPlayerJackpotMode }, callback) => {
     const { roomCode, playerId } = socket.data || {};
     const room = rooms.get(roomCode);
     if (!room || room.status !== 'WAITING') return;
@@ -286,13 +279,13 @@ io.on('connection', (socket) => {
     if (![3, 4, 5, 6].includes(num) || num < room.players.length) {
       return callback && callback({ ok: false, error: '人數設定無效或小於目前房內人數' });
     }
+    const rawJp = jackpotMode !== undefined ? jackpotMode : fourPlayerJackpotMode;
     room.maxPlayers = num;
-    room.fourPlayerJackpotMode = num === 4 ? Boolean(fourPlayerJackpotMode) : false;
+    room.jackpotMode = (num === 3 || num === 4) ? Boolean(rawJp) : false;
     broadcastRoomState(room);
     if (callback) callback({ ok: true });
   });
 
-  // 5. 房主開始遊戲 / 開始下一局
   socket.on('start_game', (_, callback) => {
     const { roomCode, playerId } = socket.data || {};
     const room = rooms.get(roomCode);
@@ -318,7 +311,6 @@ io.on('connection', (socket) => {
     if (callback) callback({ ok: true });
   });
 
-  // 6. 即時預覽前端排好的三墩牌型（含彩金牌判定）
   socket.on('preview_hand', ({ frontIds, middleIds, backIds }, callback) => {
     const { roomCode, playerId } = socket.data || {};
     const room = rooms.get(roomCode);
@@ -343,7 +335,6 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 7. 玩家確認提交排牌（支援 13 張或 16 張選 13 張棄 3 張）
   socket.on('submit_hand', ({ frontIds, middleIds, backIds }, callback) => {
     const { roomCode, playerId } = socket.data || {};
     const room = rooms.get(roomCode);
@@ -393,7 +384,6 @@ io.on('connection', (socket) => {
     }
   });
 
-  // 8. 斷線處理
   socket.on('disconnect', () => {
     const { roomCode, playerId } = socket.data || {};
     if (!roomCode || !playerId) return;
