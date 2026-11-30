@@ -96,9 +96,12 @@ function startNewRound(room) {
   room.lastRoundResults = null;
 
   let jackpotCard = null;
+  let dealDeck = shuffled;
+
   if (jackpotActive) {
-    const cutIndex = playerCount * cardsPerPlayer;
-    jackpotCard = shuffled[cutIndex] || shuffled[shuffled.length - 1];
+    // 先從整副洗好的牌翻出第 1 張決定彩金點數，剩下的牌（3人51張 / 4人64張）全部發完
+    jackpotCard = shuffled[0];
+    dealDeck = shuffled.slice(1);
   }
 
   room.jackpotCard = jackpotCard;
@@ -110,7 +113,7 @@ function startNewRound(room) {
   };
 
   room.players.forEach((player, idx) => {
-    player.hand = shuffled.slice(idx * cardsPerPlayer, (idx + 1) * cardsPerPlayer);
+    player.hand = dealDeck.slice(idx * cardsPerPlayer, (idx + 1) * cardsPerPlayer);
     player.hasSubmitted = false;
     player.arrangedHand = null;
   });
