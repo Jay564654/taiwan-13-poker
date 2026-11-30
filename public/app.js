@@ -5,7 +5,7 @@ const state = {
   nickname: localStorage.getItem('poker13_nickname') || '',
   room: null, hand: [], frontIds: [], middleIds: [], backIds: [],
   selectedCardIds: [], hasSubmitted: false, submittedArrangement: null,
-  lastHandSig: ''
+  jackpotRank: null, lastHandSig: ''
 };
 let previewRequestSeq = 0;
 
@@ -25,6 +25,20 @@ function showToast(msg, ms = 2500) {
   t._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
 
+function parseTableMode(val) {
+  const [numStr, mode] = String(val || '4_jackpot').split('_');
+  const maxPlayers = Number(numStr);
+  const fourPlayerJackpotMode = maxPlayers === 4 && mode === 'jackpot';
+  return { maxPlayers, fourPlayerJackpotMode };
+}
+
+function encodeTableMode(room) {
+  if (room.maxPlayers === 4) {
+    return room.fourPlayerJackpotMode ? '4_jackpot' : '4_standard';
+  }
+  return `${room.maxPlayers}_standard`;
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   if (state.nickname) $('inputNickname').value = state.nickname;
   if (state.roomCode) $('inputRoomCode').value = state.roomCode;
@@ -42,9 +56,9 @@ socket.on('connect', () => {
 
 $('btnCreateRoom').onclick = () => {
   const nickname = $('inputNickname').value.trim();
-  const maxPlayers = Number($('selectMaxPlayers').value);
+  const { maxPlayers, fourPlayerJackpotMode } = parseTableMode($('selectTableMode').value);
   if (!nickname) return showToast('請輸入遊戲暱稱');
-  socket.emit('create_room', { nickname, maxPlayers, playerId: state.playerId }, (res) => {
+  socket.emit('create_room', { nickname, maxPlayers, fourPlayerJackpotMode, playerId: state.playerId }, (res) => {
     if (!res.ok) return showToast(res.error);
     saveSession(res.playerId, res.roomCode, nickname);
   });
@@ -70,26 +84,31 @@ function saveSession(playerId, roomCode, nickname) {
 $('btnLeaveRoom').onclick = () => { localStorage.removeItem('poker13_roomCode'); location.reload(); };
 $('displayRoomCode').onclick = () => { navigator.clipboard?.writeText(state.roomCode); showToast(`已複製房號：${state.roomCode}`); };
 $('btnToggleReady').onclick = () => socket.emit('toggle_ready', {}, (r) => r?.ok && showToast(r.isReady ? '已準備' : '已取消準備'));
-$('waitingChangeMaxPlayers').onchange = (e) => socket.emit('change_max_players', { maxPlayers: Number(e.target.value) }, (r) => r && !r.ok && showToast(r.error));
+$('waitingChangeTableMode').onchange = (e) => {
+  const { maxPlayers, fourPlayerJackpotMode } = parseTableMode(e.target.value);
+  socket.emit('change_max_players', { maxPlayers, fourPlayerJackpotMode }, (r) => r && !r.ok && showToast(r.error));
+};
 $('btnStartGame').onclick = () => socket.emit('start_game', {}, (r) => r && !r.ok && showToast(r.error));
 $('btnNextRound').onclick = () => socket.emit('start_game', {}, (r) => r && !r.ok && showToast(r.error));
 
 socket.on('room_state', (room) => {
   state.room = room;
+  state.jackpotRank = room.jackpotCard ? room.jackpotCard.rank : null;
   $('topRoomInfo').classList.remove('hidden');
   $('headerRoomCode').textContent = room.roomCode;
   $('headerRound').textContent = room.roundNumber;
   const jp = $('headerJackpotBadge');
-  jp.textContent = room.jackpotEnabled ? '彩金開啟' : '彩金關閉';
+  jp.textContent = room.jackpotEnabled ? '蒼龍彩金開啟' : '無彩金模式';
   jp.style.background = room.jackpotEnabled ? '#b45309' : '#475569';
 
   if (room.status === 'WAITING') { showScreen('waiting'); renderWaitingRoom(room); }
-  else if (room.status === 'PLAYING') { showScreen('game'); renderGameSidebar(room); }
+  else if (room.status === 'PLAYING') { showScreen('game'); renderGameSidebar(room); renderBoard(); }
   else if (room.status === 'RESULT') { showScreen('result'); renderResultScreen(room); }
 });
 
 socket.on('personal_state', (data) => {
   const rawHand = data.hand || [];
+  state.jackpotRank = data.jackpotRank || null;
   const sig = rawHand.map((c, idx) => c.id || `${idx}_${c.suit}_${c.rank}`).slice().sort().join('|');
   const isNew = sig !== state.lastHandSig;
   state.lastHandSig = sig;
@@ -126,13 +145,18 @@ socket.on('personal_state', (data) => {
 function renderWaitingRoom(room) {
   $('displayRoomCode').textContent = room.roomCode;
   $('displayMaxPlayers').textContent = room.maxPlayers;
-  $('displayJackpotStatus').textContent = room.jackpotEnabled ? '開啟（3~4人局）' : '自動關閉（5~6人局）';
+  $('displayJackpotStatus').textContent = room.jackpotEnabled
+    ? '蒼龍彩金（65張加黑桃・發16棄3）'
+    : (room.maxPlayers === 5 ? '無彩金（65張加1花色・發13張）'
+      : room.maxPlayers === 6 ? '無彩金（78張加2花色・發13張）'
+      : '無彩金（52張標準・發13張）');
+
   const isHost = room.hostPlayerId === state.playerId;
   $('hostTableControl').classList.toggle('hidden', !isHost);
   $('btnStartGame').classList.toggle('hidden', !isHost);
   if (isHost) {
-    $('waitingChangeMaxPlayers').value = String(room.maxPlayers);
-    $('btnStartGame').disabled = !(room.players.length >= 3 && room.players.every(p => p.isReady));
+    $('waitingChangeTableMode').value = encodeTableMode(room);
+    $('btnStartGame').disabled = !(room.players.length === room.maxPlayers && room.players.every(p => p.isReady));
   }
   const me = room.players.find(p => p.playerId === state.playerId);
   if (me) {
@@ -159,7 +183,7 @@ function renderGameSidebar(room) {
   const jpBox = $('jackpotCardBox');
   if (room.jackpotEnabled && room.jackpotCard) {
     jpBox.classList.remove('hidden');
-    $('jackpotCardDisplay').textContent = `${room.jackpotCard.suitSymbol}${room.jackpotCard.label}`;
+    $('jackpotCardDisplay').textContent = `${room.jackpotCard.suitSymbol}${room.jackpotCard.label}（所有 ${room.jackpotCard.label} 為彩金牌）`;
     $('jackpotCardDisplay').className = `mini-card ${room.jackpotCard.color}`;
   } else jpBox.classList.add('hidden');
 }
@@ -233,7 +257,6 @@ function assignCardsToLane(uids, lane) {
 
   toPlace.forEach(uid => {
     removeCardFromLanes(uid);
-    // removeCardFromLanes 會以 filter 產生新陣列，因此必須重新取得目標陣列參考
     getLaneArray(lane).push(uid);
   });
   const placedSet = new Set(toPlace);
@@ -256,15 +279,22 @@ function removeCardFromLanes(uid) {
 
 function createCardElement(card, inLane = null) {
   const isSel = !inLane && state.selectedCardIds.includes(card.uid);
+  const isJackpotCard = state.jackpotRank !== null && card.rank === state.jackpotRank;
   const el = document.createElement('div');
   el.className = `poker-card ${card.color} ${isSel ? 'selected' : ''}`;
   el.draggable = !state.hasSubmitted;
   el.dataset.cardId = card.uid;
+
+  if (isJackpotCard) {
+    el.style.background = 'linear-gradient(145deg, #fef08a, #facc15)';
+    el.style.borderColor = '#ca8a04';
+  }
   if (isSel) {
     el.style.transform = 'translateY(-10px)';
-    el.style.outline = '3px solid #facc15';
+    el.style.outline = '3px solid #38bdf8';
   }
-  el.innerHTML = `<div class="card-top" style="pointer-events:none;">${card.label}<br>${card.suitSymbol}</div><div class="card-center" style="pointer-events:none;">${card.suitSymbol}</div>`;
+
+  el.innerHTML = `<div class="card-top" style="pointer-events:none;">${card.label}<br>${card.suitSymbol}</div><div class="card-center" style="pointer-events:none;">${isJackpotCard ? '★' : card.suitSymbol}</div>`;
   if (!state.hasSubmitted) {
     el.onclick = (e) => {
       e.stopPropagation();
@@ -323,6 +353,13 @@ function renderBoard() {
   pool.innerHTML = '';
   state.hand.filter(c => !used.has(c.uid)).forEach(c => pool.appendChild(createCardElement(c, null)));
 
+  const hintEl = $('handInstructionText');
+  if (hintEl) {
+    hintEl.textContent = state.hand.length === 16
+      ? '發 16 張牌：請選出 13 張放入三墩，其餘 3 張將自動棄牌（金色★為本局彩金牌）'
+      : '待分配手牌（點擊選取後點上方牌墩放入，或直接拖曳）';
+  }
+
   const btn = $('btnSubmitHand');
   btn.disabled = state.hasSubmitted || used.size !== 13;
   btn.textContent = state.hasSubmitted ? '✔ 已確認排牌，等待其他玩家' : `確認排牌 (${used.size}/13)`;
@@ -351,7 +388,7 @@ $('btnSortRank').onclick = () => { state.hand.sort((a, b) => b.rank - a.rank || 
 $('btnSortSuit').onclick = () => { state.hand.sort((a, b) => b.suitOrder - a.suitOrder || b.rank - a.rank); renderBoard(); };
 $('btnClearLanes').onclick = () => { if (!state.hasSubmitted) { state.frontIds = []; state.middleIds = []; state.backIds = []; state.selectedCardIds = []; renderBoard(); } };
 $('btnSmartFill').onclick = () => {
-  if (state.hasSubmitted || state.hand.length !== 13) return;
+  if (state.hasSubmitted || state.hand.length < 13) return;
   const s = [...state.hand].sort((a, b) => b.rank - a.rank);
   state.backIds = s.slice(0, 5).map(c => c.uid);
   state.middleIds = s.slice(5, 10).map(c => c.uid);
@@ -382,10 +419,9 @@ function renderResultScreen(room) {
   $('scoreSummaryBody').innerHTML = results.map(r => `
     <tr>
       <td><strong>${esc(r.nickname)}</strong></td>
-      <td class="${sc(r.baseLaneScore)}">${fs(r.baseLaneScore)}</td>
-      <td class="${sc(r.specialBonusScore)}">${fs(r.specialBonusScore)}</td>
-      <td class="${sc(r.homeRunScore)}">${fs(r.homeRunScore)}</td>
       <td class="${sc(r.shootScore)}">${fs(r.shootScore)}</td>
+      <td class="${sc(r.homeRunScore)}">${fs(r.homeRunScore)}</td>
+      <td class="${sc(r.specialBonusScore)}">${fs(r.specialBonusScore)}</td>
       <td class="${sc(r.jackpotScore)}">${fs(r.jackpotScore)}</td>
       <td class="${sc(r.roundTotalScore)}" style="font-size:16px;">${fs(r.roundTotalScore)}</td>
       <td><strong>${r.cumulativeTotalScore}</strong></td>
@@ -395,10 +431,14 @@ function renderResultScreen(room) {
     const h = r.arrangedHand;
     const badges = [];
     if (h.wasSwapped) badges.push('🔄 倒水自動互換');
-    if (r.isHomeRunWinner) badges.push('⚾ 全壘打');
-    r.specialBonusItems.forEach(sp => badges.push(`✨ ${sp.label} (+${sp.points})`));
+    if (r.isHomeRunWinner) badges.push(`⚾ 全壘打 (+${r.homeRunScore})`);
+    if (r.shootTargets?.length) badges.push(`🔫 打槍 ${r.shootTargets.join('、')}`);
+    r.specialBonusItems.forEach(sp => badges.push(`✨ ${sp.label} (${sp.detail})`));
     r.jackpotHits.forEach(jp => badges.push(`🎰 ${jp.name} (+${jp.points})`));
-    const details = r.laneDetails.map(d => `<div>vs ${esc(d.opponentName)}：頭(${sym(d.front)}) 中(${sym(d.middle)}) 尾(${sym(d.back)}) → <strong>${fs(d.net)}</strong></div>`).join('');
+    const details = r.laneDetails.map(d => {
+      const tag = d.isShoot ? '【打槍】' : (d.net === 0 ? '【和局】' : '');
+      return `<div>vs ${esc(d.opponentName)}：頭(${sym(d.front)}) 中(${sym(d.middle)}) 尾(${sym(d.back)}) ${tag} → <strong>${fs(d.net)}</strong></div>`;
+    }).join('');
     return `
       <div class="showdown-card">
         <h4><span>${esc(r.nickname)}</span><span class="${sc(r.roundTotalScore)}">${fs(r.roundTotalScore)} 柱</span></h4>
@@ -411,7 +451,10 @@ function renderResultScreen(room) {
   }).join('');
 }
 
-const mini = (cards) => cards.map(c => `<span class="mini-card ${c.color}">${c.suitSymbol}${c.label}</span>`).join(' ');
+const mini = (cards) => cards.map(c => {
+  const isJp = state.jackpotRank !== null && c.rank === state.jackpotRank;
+  return `<span class="mini-card ${c.color}" style="${isJp ? 'background:#fef08a;border:1px solid #ca8a04;' : ''}">${c.suitSymbol}${c.label}</span>`;
+}).join(' ');
 const sym = (v) => v === 1 ? '勝' : (v === -1 ? '負' : '平');
 const fs = (n) => n > 0 ? `+${n}` : `${n}`;
 const sc = (n) => n > 0 ? 'pos-score' : (n < 0 ? 'neg-score' : '');
