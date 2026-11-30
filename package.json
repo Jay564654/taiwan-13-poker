@@ -1,0 +1,23 @@
+{
+  "name": "taiwan-13-poker-multiplayer",
+  "version": "1.0.0",
+  "description": "台灣十三支多人連線網頁遊戲 (Node.js + Express + Socket.IO)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node server/index.js"
+  },
+  "keywords": [
+    "thirteen-cards",
+    "chinese-poker",
+    "十三支",
+    "multiplayer",
+    "socket.io"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5",
+    "uuid": "^9.0.1"
+  }
+}

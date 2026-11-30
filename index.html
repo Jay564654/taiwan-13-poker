@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>台灣十三支－多人連線對戰</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- 橫向遊玩提示橫幅（直立手機螢幕時友善提醒） -->
+  <div id="rotateHint" class="rotate-hint">
+    <span>📱 建議將手機轉為「橫向」獲得最佳十三支排牌體驗</span>
+    <button onclick="document.getElementById('rotateHint').style.display='none'">關閉</button>
+  </div>
+
+  <!-- 頂部狀態列 -->
+  <header class="top-bar">
+    <div class="brand">🀄 台灣十三支 <span class="badge">多人即時連線</span></div>
+    <div id="topRoomInfo" class="top-room-info hidden">
+      <span>房號：<strong id="headerRoomCode">------</strong></span>
+      <span>第 <strong id="headerRound">0</strong> 局</span>
+      <span id="headerJackpotBadge" class="jp-badge">彩金關閉</span>
+      <button id="btnLeaveRoom" class="btn-small btn-danger">離開</button>
+    </div>
+  </header>
+
+  <!-- 全域通知訊息 -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- ==================== 畫面一：首頁大廳 ==================== -->
+  <main id="screenLobby" class="screen active">
+    <div class="lobby-card">
+      <h1>台灣十三支多人對戰</h1>
+      <p class="subtitle">免下載安裝・手機電腦跨裝置即時連線</p>
+
+      <div class="form-group">
+        <label for="inputNickname">您的遊戲暱稱</label>
+        <input type="text" id="inputNickname" maxlength="12" placeholder="請輸入暱稱（最多12字）" />
+      </div>
+
+      <div class="lobby-split">
+        <!-- 建立新房間 -->
+        <div class="lobby-box">
+          <h3>🏠 建立新房間</h3>
+          <label for="selectMaxPlayers">選擇桌數人數</label>
+          <select id="selectMaxPlayers">
+            <option value="3">3 人桌（52張牌・彩金開啟）</option>
+            <option value="4" selected>4 人桌（52張牌・彩金開啟）</option>
+            <option value="5">5 人桌（65張牌・彩金關閉）</option>
+            <option value="6">6 人桌（78張牌・彩金關閉）</option>
+          </select>
+          <button id="btnCreateRoom" class="btn btn-primary full-width">建立房間</button>
+        </div>
+
+        <!-- 加入現有房間 -->
+        <div class="lobby-box">
+          <h3>🚪 加入現有房間</h3>
+          <label for="inputRoomCode">輸入 6 碼房間代碼</label>
+          <input type="text" id="inputRoomCode" maxlength="6" placeholder="例如：A8K9P2" style="text-transform: uppercase;" />
+          <button id="btnJoinRoom" class="btn btn-success full-width">加入房間</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== 畫面二：房間等待室 ==================== -->
+  <main id="screenWaiting" class="screen">
+    <div class="waiting-container">
+      <div class="room-header-box">
+        <div>
+          <span class="label">房間代碼（點擊複製分享給朋友）</span>
+          <div class="room-code-display" id="displayRoomCode" title="點擊複製房間代碼">------</div>
+        </div>
+        <div class="room-meta">
+          <div>人數上限：<strong id="displayMaxPlayers">4</strong> 人</div>
+          <div>彩金狀態：<strong id="displayJackpotStatus">開啟</strong></div>
+          <div id="hostTableControl" class="hidden" style="margin-top:6px;">
+            <select id="waitingChangeMaxPlayers">
+              <option value="3">切換為 3 人桌</option>
+              <option value="4">切換為 4 人桌</option>
+              <option value="5">切換為 5 人桌</option>
+              <option value="6">切換為 6 人桌</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="player-list-grid" id="waitingPlayerList"></div>
+
+      <div class="waiting-actions">
+        <button id="btnToggleReady" class="btn btn-warning">準備完成</button>
+        <button id="btnStartGame" class="btn btn-primary hidden">開始遊戲</button>
+      </div>
+      <p id="waitingHint" class="hint-text">等待所有玩家按下準備後，由房主開始遊戲...</p>
+    </div>
+  </main>
+
+  <!-- ==================== 畫面三：遊戲排牌畫面 ==================== -->
+  <main id="screenGame" class="screen">
+    <div class="game-layout">
+      <!-- 左側：其他玩家狀態與彩金牌資訊 -->
+      <aside class="game-sidebar">
+        <div class="panel-box">
+          <h4>👥 牌桌玩家狀態</h4>
+          <div id="gamePlayersStatus" class="mini-player-list"></div>
+        </div>
+
+        <div class="panel-box" id="jackpotPanel">
+          <h4>🎰 本局牌組與彩金</h4>
+          <div id="deckStatusText" class="small-info">牌組：52 張</div>
+          <div id="jackpotCardBox" class="jackpot-card-box hidden">
+            <span>本局彩金牌：</span>
+            <div id="jackpotCardDisplay" class="mini-card"></div>
+          </div>
+        </div>
+
+        <div class="panel-box">
+          <h4>⚡ 快速操作</h4>
+          <button id="btnSmartFill" class="btn btn-secondary full-width">一鍵自動填入</button>
+          <button id="btnClearLanes" class="btn btn-outline full-width" style="margin-top:6px;">清空重排</button>
+        </div>
+      </aside>
+
+      <!-- 右側主區：頭、中、尾三墩排牌區 + 13張手牌池 -->
+      <section class="game-board">
+        <!-- 倒水自動互換提示區 -->
+        <div id="swapNoticeBanner" class="swap-banner hidden"></div>
+
+        <!-- 三墩排牌槽 -->
+        <div class="lanes-wrapper">
+          <!-- 頭墩 (3張) -->
+          <div class="lane-row" data-lane="front">
+            <div class="lane-info">
+              <span class="lane-title">頭墩 (3張)</span>
+              <span id="evalFront" class="lane-eval">未滿 3 張</span>
+            </div>
+            <div class="lane-slots" id="slotsFront" data-lane="front"></div>
+          </div>
+
+          <!-- 中墩 (5張) -->
+          <div class="lane-row" data-lane="middle">
+            <div class="lane-info">
+              <span class="lane-title">中墩 (5張)</span>
+              <span id="evalMiddle" class="lane-eval">未滿 5 張</span>
+            </div>
+            <div class="lane-slots" id="slotsMiddle" data-lane="middle"></div>
+          </div>
+
+          <!-- 尾墩 (5張) -->
+          <div class="lane-row" data-lane="back">
+            <div class="lane-info">
+              <span class="lane-title">尾墩 (5張)</span>
+              <span id="evalBack" class="lane-eval">未滿 5 張</span>
+            </div>
+            <div class="lane-slots" id="slotsBack" data-lane="back"></div>
+          </div>
+        </div>
+
+        <!-- 底部待分配手牌區與確認按鈕 -->
+        <div class="hand-dock">
+          <div class="hand-dock-header">
+            <span>待分配手牌（點擊選取後點上方牌墩放入，或直接拖曳）</span>
+            <div class="dock-buttons">
+              <button id="btnSortRank" class="btn-small">依點數排序</button>
+              <button id="btnSortSuit" class="btn-small">依花色排序</button>
+              <button id="btnSubmitHand" class="btn btn-primary" disabled>確認排牌 (0/13)</button>
+            </div>
+          </div>
+          <div id="unassignedPool" class="unassigned-pool"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- ==================== 畫面四：結算畫面 ==================== -->
+  <main id="screenResult" class="screen">
+    <div class="result-container">
+      <div class="result-header">
+        <h2>🏆 第 <span id="resultRoundNum">1</span> 局結算明細</h2>
+        <div>
+          <button id="btnNextRound" class="btn btn-primary hidden">開始下一局</button>
+          <span id="waitHostNextHint" class="hint-text">等待房主開始下一局...</span>
+        </div>
+      </div>
+
+      <!-- 結算總覽表格 -->
+      <div class="table-responsive">
+        <table class="score-table">
+          <thead>
+            <tr>
+              <th>玩家暱稱</th>
+              <th>一般墩位</th>
+              <th>特殊加柱</th>
+              <th>全壘打</th>
+              <th>打槍</th>
+              <th>彩金</th>
+              <th>本局總得分</th>
+              <th>累積總柱數</th>
+            </tr>
+          </thead>
+          <tbody id="scoreSummaryBody"></tbody>
+        </table>
+      </div>
+
+      <!-- 各玩家攤牌與頭中尾詳細比較 -->
+      <div id="playersShowdownGrid" class="showdown-grid"></div>
+    </div>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
