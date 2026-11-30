@@ -149,11 +149,11 @@ function renderWaitingRoom(room) {
   let ruleDesc = '無彩金（52張標準・發13張）';
   if (room.maxPlayers === 3) {
     ruleDesc = room.jackpotEnabled
-      ? '彩金開啟（52張一副牌・不加花色・發13張）'
-      : '無彩金（52張一副牌・不加花色・發13張）';
+      ? '彩金開啟（52張翻1張彩金・剩51張發17棄4）'
+      : '無彩金（52張一副牌・發13張）';
   } else if (room.maxPlayers === 4) {
     ruleDesc = room.jackpotEnabled
-      ? '蒼龍彩金（65張加黑桃・發16棄3）'
+      ? '蒼龍彩金（65張加黑桃翻1張・剩64張發16棄3）'
       : '無彩金（52張標準・發13張）';
   } else if (room.maxPlayers === 5) {
     ruleDesc = '無彩金（65張加1花色・發13張）';
@@ -366,8 +366,9 @@ function renderBoard() {
 
   const hintEl = $('handInstructionText');
   if (hintEl) {
-    hintEl.textContent = state.hand.length === 16
-      ? '發 16 張牌：請選出 13 張放入三墩，其餘 3 張將自動棄牌（金色★為本局彩金牌）'
+    const discardCount = state.hand.length - 13;
+    hintEl.textContent = discardCount > 0
+      ? `發 ${state.hand.length} 張牌：請選出 13 張放入三墩，其餘 ${discardCount} 張將自動棄牌（金色★為本局彩金牌）`
       : '待分配手牌（點擊選取後點上方牌墩放入，或直接拖曳）';
   }
 
