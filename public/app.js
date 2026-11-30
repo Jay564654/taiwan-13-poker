@@ -7,6 +7,7 @@ const state = {
   selectedCardIds: [], hasSubmitted: false, submittedArrangement: null,
   lastHandSig: ''
 };
+let previewRequestSeq = 0;
 
 const $ = (id) => document.getElementById(id);
 const screens = { lobby: $('screenLobby'), waiting: $('screenWaiting'), game: $('screenGame'), result: $('screenResult') };
@@ -89,14 +90,16 @@ socket.on('room_state', (room) => {
 
 socket.on('personal_state', (data) => {
   const rawHand = data.hand || [];
-  const sig = rawHand.map(c => `${c.suit}_${c.rank}`).join('|');
+  const sig = rawHand.map((c, idx) => c.id || `${idx}_${c.suit}_${c.rank}`).slice().sort().join('|');
   const isNew = sig !== state.lastHandSig;
   state.lastHandSig = sig;
 
-  state.hand = rawHand.map((c, idx) => ({
-    ...c,
-    uid: `c_${idx}_${c.suit}_${c.rank}`
-  }));
+  if (isNew || state.hand.length !== rawHand.length) {
+    state.hand = rawHand.map((c, idx) => ({
+      ...c,
+      uid: c.id || `c_${idx}_${c.suit}_${c.rank}`
+    }));
+  }
 
   state.hasSubmitted = data.hasSubmitted;
   state.submittedArrangement = data.submittedArrangement;
@@ -105,7 +108,7 @@ socket.on('personal_state', (data) => {
     const matchUids = (arr) => {
       const used = new Set();
       return arr.map(sc => {
-        const found = state.hand.find(hc => !used.has(hc.uid) && hc.suit === sc.suit && hc.rank === sc.rank);
+        const found = state.hand.find(hc => !used.has(hc.uid) && ((sc.id && hc.uid === sc.id) || (hc.suit === sc.suit && hc.rank === sc.rank)));
         if (found) { used.add(found.uid); return found.uid; }
         return null;
       }).filter(Boolean);
@@ -113,6 +116,7 @@ socket.on('personal_state', (data) => {
     state.frontIds = matchUids(data.submittedArrangement.front);
     state.middleIds = matchUids(data.submittedArrangement.middle);
     state.backIds = matchUids(data.submittedArrangement.back);
+    state.selectedCardIds = [];
   } else if (isNew) {
     state.frontIds = []; state.middleIds = []; state.backIds = []; state.selectedCardIds = [];
   }
@@ -160,6 +164,12 @@ function renderGameSidebar(room) {
   } else jpBox.classList.add('hidden');
 }
 
+function getLaneArray(lane) {
+  if (lane === 'front') return state.frontIds;
+  if (lane === 'middle') return state.middleIds;
+  return state.backIds;
+}
+
 function setupQuickBar() {
   const dock = document.querySelector('.hand-dock');
   if (!dock || $('quickAssignBar')) return;
@@ -167,19 +177,35 @@ function setupQuickBar() {
   bar.id = 'quickAssignBar';
   bar.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;position:relative;z-index:9999;';
   [
-    { lane: 'front', text: '⬆ 放入頭墩(3)', bg: '#d97706' },
-    { lane: 'middle', text: '⬆ 放入中墩(5)', bg: '#2563eb' },
-    { lane: 'back', text: '⬆ 放入尾墩(5)', bg: '#16a34a' }
+    { id: 'btnQuickFront', lane: 'front', text: '⬆ 放入頭墩(3)', bg: '#d97706' },
+    { id: 'btnQuickMiddle', lane: 'middle', text: '⬆ 放入中墩(5)', bg: '#2563eb' },
+    { id: 'btnQuickBack', lane: 'back', text: '⬆ 放入尾墩(5)', bg: '#16a34a' }
   ].forEach(c => {
     const b = document.createElement('button');
+    b.id = c.id;
     b.type = 'button';
     b.className = 'btn';
+    b.dataset.lane = c.lane;
     b.textContent = c.text;
     b.style.cssText = `background:${c.bg};flex:1;padding:10px 6px;font-size:13px;cursor:pointer;`;
     b.onclick = (e) => { e.stopPropagation(); moveSelectedToLane(c.lane); };
     bar.appendChild(b);
   });
   dock.insertBefore(bar, $('unassignedPool'));
+
+  document.querySelectorAll('#screenGame .lane-row').forEach(row => {
+    const lane = row.dataset.lane;
+    if (!lane) return;
+    row.onclick = () => {
+      if (!state.hasSubmitted && state.selectedCardIds.length > 0) moveSelectedToLane(lane);
+    };
+    row.ondragover = (e) => e.preventDefault();
+    row.ondrop = (e) => {
+      e.preventDefault();
+      const uid = e.dataTransfer?.getData('text/plain');
+      if (uid) assignCardsToLane([uid], lane);
+    };
+  });
 }
 
 function sanitizeLaneIds() {
@@ -190,25 +216,36 @@ function sanitizeLaneIds() {
   state.selectedCardIds = [...new Set(state.selectedCardIds)].filter(uid => validSet.has(uid));
 }
 
+function assignCardsToLane(uids, lane) {
+  if (state.hasSubmitted) return;
+  sanitizeLaneIds();
+  const validSet = new Set(state.hand.map(c => c.uid));
+  const arr = getLaneArray(lane);
+  const toPlace = [...new Set(uids)].filter(uid => validSet.has(uid) && !arr.includes(uid));
+  if (!toPlace.length) return;
+
+  const limits = { front: 3, middle: 5, back: 5 };
+  const names = { front: '頭墩', middle: '中墩', back: '尾墩' };
+  const space = limits[lane] - arr.length;
+
+  if (space <= 0) return showToast(`${names[lane]}已經滿了（最多 ${limits[lane]} 張）`);
+  if (toPlace.length > space) return showToast(`${names[lane]}最多只能再放 ${space} 張（你選了 ${toPlace.length} 張）`);
+
+  toPlace.forEach(uid => {
+    removeCardFromLanes(uid);
+    // removeCardFromLanes 會以 filter 產生新陣列，因此必須重新取得目標陣列參考
+    getLaneArray(lane).push(uid);
+  });
+  const placedSet = new Set(toPlace);
+  state.selectedCardIds = state.selectedCardIds.filter(uid => !placedSet.has(uid));
+  renderBoard();
+}
+
 function moveSelectedToLane(lane) {
   if (state.hasSubmitted) return;
   sanitizeLaneIds();
   if (!state.selectedCardIds.length) return showToast('請先點選下方手牌（被選中的牌會向上浮起）');
-
-  const limits = { front: 3, middle: 5, back: 5 };
-  const names = { front: '頭墩', middle: '中墩', back: '尾墩' };
-  const arr = lane === 'front' ? state.frontIds : lane === 'middle' ? state.middleIds : state.backIds;
-  const space = limits[lane] - arr.length;
-
-  if (space <= 0) return showToast(`${names[lane]}已經滿了（最多 ${limits[lane]} 張）`);
-  if (state.selectedCardIds.length > space) return showToast(`${names[lane]}最多只能再放 ${space} 張（你選了 ${state.selectedCardIds.length} 張）`);
-
-  state.selectedCardIds.forEach(uid => {
-    removeCardFromLanes(uid);
-    arr.push(uid);
-  });
-  state.selectedCardIds = [];
-  renderBoard();
+  assignCardsToLane(state.selectedCardIds, lane);
 }
 
 function removeCardFromLanes(uid) {
@@ -218,9 +255,11 @@ function removeCardFromLanes(uid) {
 }
 
 function createCardElement(card, inLane = null) {
-  const isSel = state.selectedCardIds.includes(card.uid);
+  const isSel = !inLane && state.selectedCardIds.includes(card.uid);
   const el = document.createElement('div');
   el.className = `poker-card ${card.color} ${isSel ? 'selected' : ''}`;
+  el.draggable = !state.hasSubmitted;
+  el.dataset.cardId = card.uid;
   if (isSel) {
     el.style.transform = 'translateY(-10px)';
     el.style.outline = '3px solid #facc15';
@@ -237,6 +276,9 @@ function createCardElement(card, inLane = null) {
         else state.selectedCardIds.push(card.uid);
       }
       renderBoard();
+    };
+    el.ondragstart = (e) => {
+      e.dataTransfer?.setData('text/plain', card.uid);
     };
   }
   return el;
@@ -265,7 +307,7 @@ function renderBoard() {
     });
     for (let i = cfg.ids.length; i < cfg.max; i++) {
       const s = document.createElement('div');
-      s.className = 'empty-slot';
+      s.className = `empty-slot ${!state.hasSubmitted && state.selectedCardIds.length > 0 ? 'can-place' : ''}`;
       s.textContent = '+';
       s.onclick = (e) => {
         e.stopPropagation();
@@ -292,12 +334,13 @@ function renderBoard() {
   } else sb.classList.add('hidden');
 
   const toRawIds = (uids) => uids.map(u => map.get(u)?.id).filter(Boolean);
+  const seq = ++previewRequestSeq;
   socket.emit('preview_hand', {
     frontIds: toRawIds(state.frontIds),
     middleIds: toRawIds(state.middleIds),
     backIds: toRawIds(state.backIds)
   }, (res) => {
-    if (!res?.ok) return;
+    if (seq !== previewRequestSeq || !res?.ok) return;
     if ($('evalFront')) $('evalFront').textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
     if ($('evalMiddle')) $('evalMiddle').textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
     if ($('evalBack')) $('evalBack').textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
