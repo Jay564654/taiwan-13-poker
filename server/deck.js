@@ -1,9 +1,10 @@
 /**
  * 牌組生成與真實洗牌模組
- * - 3～4 人：標準 52 張牌（♠ ♥ ♦ ♣ 各 2~A）
- * - 5 人：52 張 + 額外 1 組 13 張（從原本四種花色中隨機/指定抽取一門完整 2~A）= 65 張
- * - 6 人：52 張 + 額外 2 組 13 張（從原本四種花色中抽取兩門完整 2~A，可重複同花色或不同花色）= 78 張
- * - 每張實體牌皆賦予唯一 id，確保重複花色點數時仍可精確追蹤
+ * - 3 人：標準 52 張（無加花色、無彩金，每人發 13 張）
+ * - 4 人（標準無彩金模式）：標準 52 張（每人發 13 張）
+ * - 4 人（蒼龍彩金模式）：52 張 + 額外 1 組黑桃 13 張 = 65 張（每人發 16 張棄 3 張 + 切 1 張彩金牌）
+ * - 5 人：52 張 + 額外 1 組黑桃 13 張 = 65 張（無彩金，每人發 13 張）
+ * - 6 人：52 張 + 額外 2 組花色（黑桃、紅心各 13 張）= 78 張（無彩金，每人發 13 張）
  */
 const crypto = require('crypto');
 
@@ -45,35 +46,48 @@ function createSuitSet(suit, deckIndex) {
 }
 
 /**
- * 依據玩家人數建立完整牌組
+ * 依據玩家人數與是否開啟 4 人彩金加花色模式建立完整牌組
  * @param {number} playerCount 3 ~ 6
- * @param {string[]} [customExtraSuits] 可選指定額外花色代碼如 ['S'] 或 ['S', 'H']，未指定則隨機從四花色挑選
+ * @param {boolean} fourPlayerJackpotMode 4人局是否啟用加花色彩金模式
  */
-function buildDeck(playerCount, customExtraSuits = null) {
+function buildDeck(playerCount, fourPlayerJackpotMode = true) {
   let cards = [];
   let extraSuitsUsed = [];
+  let jackpotActive = false;
+  let cardsPerPlayer = 13;
 
   // 基礎 52 張牌（四種花色各 13 張）
   SUITS.forEach(suit => {
     cards.push(...createSuitSet(suit, 1));
   });
 
-  // 計算需要額外加入幾組 13 張牌
-  const extraSetsNeeded = playerCount === 5 ? 1 : (playerCount === 6 ? 2 : 0);
-
-  for (let i = 0; i < extraSetsNeeded; i++) {
-    let chosenSuit;
-    if (Array.isArray(customExtraSuits) && customExtraSuits[i]) {
-      chosenSuit = SUITS.find(s => s.code === customExtraSuits[i]) || SUITS[crypto.randomInt(0, SUITS.length)];
-    } else {
-      // 從原本四種花色中隨機挑選一組（允許重複花色或不同花色）
-      chosenSuit = SUITS[crypto.randomInt(0, SUITS.length)];
-    }
-    extraSuitsUsed.push(chosenSuit.symbol + chosenSuit.name);
-    cards.push(...createSuitSet(chosenSuit, i + 2));
+  if (playerCount === 4 && fourPlayerJackpotMode) {
+    // 4 人蒼龍彩金版：加 1 組黑桃（65張），每人發 16 張，切 1 張彩金
+    const spade = SUITS[0];
+    extraSuitsUsed.push(spade.symbol + spade.name);
+    cards.push(...createSuitSet(spade, 2));
+    jackpotActive = true;
+    cardsPerPlayer = 16;
+  } else if (playerCount === 5) {
+    // 5 人無彩金版：加 1 組黑桃（65張），每人發 13 張
+    const spade = SUITS[0];
+    extraSuitsUsed.push(spade.symbol + spade.name);
+    cards.push(...createSuitSet(spade, 2));
+  } else if (playerCount === 6) {
+    // 6 人無彩金版：加 2 組花色（黑桃＋紅心，78張），每人發 13 張
+    const spade = SUITS[0];
+    const heart = SUITS[1];
+    extraSuitsUsed.push(spade.symbol + spade.name, heart.symbol + heart.name);
+    cards.push(...createSuitSet(spade, 2));
+    cards.push(...createSuitSet(heart, 3));
   }
 
-  return { cards, extraSuitsUsed };
+  return {
+    cards,
+    extraSuitsUsed,
+    jackpotActive,
+    cardsPerPlayer
+  };
 }
 
 /**
