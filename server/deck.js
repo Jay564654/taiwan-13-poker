@@ -1,11 +1,11 @@
 /**
  * 牌組生成與真實洗牌模組
- * - 3 人（彩金模式）：標準 52 張（不加花色，每人發 13 張，切 1 張彩金牌）
+ * - 3 人（彩金模式）：標準 52 張（不加花色），先翻 1 張彩金，剩 51 張全發完（每人 17 張、排 13 棄 4）
  * - 3 人（無彩金模式）：標準 52 張（不加花色，每人發 13 張，無彩金）
- * - 4 人（蒼龍彩金模式）：52 張 + 額外 1 組黑桃 13 張 = 65 張（每人發 16 張棄 3 張 + 切 1 張彩金牌）
+ * - 4 人（蒼龍彩金模式）：65 張（加 1 組黑桃），先翻 1 張彩金，剩 64 張全發完（每人 16 張、排 13 棄 3）
  * - 4 人（標準無彩金模式）：標準 52 張（每人發 13 張，無彩金）
- * - 5 人：52 張 + 額外 1 組黑桃 13 張 = 65 張（無彩金，每人發 13 張）
- * - 6 人：52 張 + 額外 2 組花色（黑桃、紅心各 13 張）= 78 張（無彩金，每人發 13 張）
+ * - 5 人：65 張（加 1 組黑桃，無彩金，每人發 13 張）
+ * - 6 人：78 張（加 2 組花色黑桃＋紅心，無彩金，每人發 13 張）
  */
 const crypto = require('crypto');
 
@@ -46,11 +46,6 @@ function createSuitSet(suit, deckIndex) {
   }));
 }
 
-/**
- * 依據玩家人數與是否開啟彩金模式建立完整牌組
- * @param {number} playerCount 3 ~ 6
- * @param {boolean} jackpotMode 3~4人局是否啟用彩金模式
- */
 function buildDeck(playerCount, jackpotMode = true) {
   let cards = [];
   let extraSuitsUsed = [];
@@ -62,12 +57,12 @@ function buildDeck(playerCount, jackpotMode = true) {
     cards.push(...createSuitSet(suit, 1));
   });
 
-  if (playerCount === 3) {
-    // 3 人桌：固定標準一副牌 52 張（不加花色），每人發 13 張，可選擇開啟或關閉彩金
-    jackpotActive = Boolean(jackpotMode);
-    cardsPerPlayer = 13;
+  if (playerCount === 3 && jackpotMode) {
+    // 3 人彩金版：52 張先翻 1 張彩金，剩 51 張全發完（每人 17 張、排 13 棄 4）
+    jackpotActive = true;
+    cardsPerPlayer = 17;
   } else if (playerCount === 4 && jackpotMode) {
-    // 4 人蒼龍彩金版：加 1 組黑桃（65張），每人發 16 張，切 1 張彩金
+    // 4 人蒼龍彩金版：65 張（加 1 組黑桃）先翻 1 張彩金，剩 64 張全發完（每人 16 張、排 13 棄 3）
     const spade = SUITS[0];
     extraSuitsUsed.push(spade.symbol + spade.name);
     cards.push(...createSuitSet(spade, 2));
