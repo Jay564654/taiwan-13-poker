@@ -89,14 +89,13 @@ socket.on('room_state', (room) => {
 
 socket.on('personal_state', (data) => {
   const rawHand = data.hand || [];
-  const sig = rawHand.map(c => `${c.suit}_${c.rank}_${c.id || ''}`).join('|');
+  const sig = rawHand.map(c => `${c.suit}_${c.rank}`).join('|');
   const isNew = sig !== state.lastHandSig;
   state.lastHandSig = sig;
 
-  // 確保每張牌都有絕對唯一且穩定的 uid，避免多人加牌時重複花色導致選牌失效
   state.hand = rawHand.map((c, idx) => ({
     ...c,
-    uid: c.id ? `${c.id}_${idx}` : `${c.suit}_${c.rank}_${idx}`
+    uid: `c_${idx}_${c.suit}_${c.rank}`
   }));
 
   state.hasSubmitted = data.hasSubmitted;
@@ -166,7 +165,7 @@ function setupQuickBar() {
   if (!dock || $('quickAssignBar')) return;
   const bar = document.createElement('div');
   bar.id = 'quickAssignBar';
-  bar.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;';
+  bar.style.cssText = 'display:flex;gap:8px;margin-bottom:8px;position:relative;z-index:9999;';
   [
     { lane: 'front', text: '⬆ 放入頭墩(3)', bg: '#d97706' },
     { lane: 'middle', text: '⬆ 放入中墩(5)', bg: '#2563eb' },
@@ -176,24 +175,38 @@ function setupQuickBar() {
     b.type = 'button';
     b.className = 'btn';
     b.textContent = c.text;
-    b.style.cssText = `background:${c.bg};flex:1;padding:10px 6px;font-size:13px;`;
+    b.style.cssText = `background:${c.bg};flex:1;padding:10px 6px;font-size:13px;cursor:pointer;`;
     b.onclick = (e) => { e.stopPropagation(); moveSelectedToLane(c.lane); };
     bar.appendChild(b);
   });
   dock.insertBefore(bar, $('unassignedPool'));
 }
 
+function sanitizeLaneIds() {
+  const validSet = new Set(state.hand.map(c => c.uid));
+  state.frontIds = [...new Set(state.frontIds)].filter(uid => validSet.has(uid));
+  state.middleIds = [...new Set(state.middleIds)].filter(uid => validSet.has(uid) && !state.frontIds.includes(uid));
+  state.backIds = [...new Set(state.backIds)].filter(uid => validSet.has(uid) && !state.frontIds.includes(uid) && !state.middleIds.includes(uid));
+  state.selectedCardIds = [...new Set(state.selectedCardIds)].filter(uid => validSet.has(uid));
+}
+
 function moveSelectedToLane(lane) {
   if (state.hasSubmitted) return;
+  sanitizeLaneIds();
   if (!state.selectedCardIds.length) return showToast('請先點選下方手牌（被選中的牌會向上浮起）');
+
   const limits = { front: 3, middle: 5, back: 5 };
   const names = { front: '頭墩', middle: '中墩', back: '尾墩' };
   const arr = lane === 'front' ? state.frontIds : lane === 'middle' ? state.middleIds : state.backIds;
   const space = limits[lane] - arr.length;
+
   if (space <= 0) return showToast(`${names[lane]}已經滿了（最多 ${limits[lane]} 張）`);
   if (state.selectedCardIds.length > space) return showToast(`${names[lane]}最多只能再放 ${space} 張（你選了 ${state.selectedCardIds.length} 張）`);
 
-  state.selectedCardIds.forEach(uid => { removeCardFromLanes(uid); arr.push(uid); });
+  state.selectedCardIds.forEach(uid => {
+    removeCardFromLanes(uid);
+    arr.push(uid);
+  });
   state.selectedCardIds = [];
   renderBoard();
 }
@@ -216,8 +229,9 @@ function createCardElement(card, inLane = null) {
   if (!state.hasSubmitted) {
     el.onclick = (e) => {
       e.stopPropagation();
-      if (inLane) { removeCardFromLanes(card.uid); }
-      else {
+      if (inLane) {
+        removeCardFromLanes(card.uid);
+      } else {
         const idx = state.selectedCardIds.indexOf(card.uid);
         if (idx >= 0) state.selectedCardIds.splice(idx, 1);
         else state.selectedCardIds.push(card.uid);
@@ -228,24 +242,18 @@ function createCardElement(card, inLane = null) {
   return el;
 }
 
-function findSlotContainer(laneName, indexOrder) {
-  const cap = laneName.charAt(0).toUpperCase() + laneName.slice(1);
-  const direct = $(`slots${cap}`) || $(`${laneName}Slots`) || $(`lane${cap}`);
-  if (direct) return direct;
-  const row = document.querySelector(`.lane-row[data-lane="${laneName}"]`) || document.querySelectorAll('.lane-row')[indexOrder];
-  return row ? (row.querySelector('.lane-slots') || row.querySelector('.slots') || row.lastElementChild) : null;
-}
-
 function renderBoard() {
   setupQuickBar();
+  sanitizeLaneIds();
   const map = new Map(state.hand.map(c => [c.uid, c]));
+  const slotContainers = document.querySelectorAll('#screenGame .lane-slots');
 
   [
-    { lane: 'front', ids: state.frontIds, max: 3, idx: 0 },
-    { lane: 'middle', ids: state.middleIds, max: 5, idx: 1 },
-    { lane: 'back', ids: state.backIds, max: 5, idx: 2 }
+    { lane: 'front', ids: state.frontIds, max: 3, idx: 0, elId: 'slotsFront' },
+    { lane: 'middle', ids: state.middleIds, max: 5, idx: 1, elId: 'slotsMiddle' },
+    { lane: 'back', ids: state.backIds, max: 5, idx: 2, elId: 'slotsBack' }
   ].forEach(cfg => {
-    const container = findSlotContainer(cfg.lane, cfg.idx);
+    const container = $(cfg.elId) || slotContainers[cfg.idx];
     if (!container) return;
     container.innerHTML = '';
     container.onclick = (e) => {
@@ -283,7 +291,6 @@ function renderBoard() {
     sb.innerHTML = `<strong>🔄 系統已自動調整倒水牌墩：</strong>${state.submittedArrangement.swapLogs.join('；')}`;
   } else sb.classList.add('hidden');
 
-  // 傳回給後端時還原為原始 card.id
   const toRawIds = (uids) => uids.map(u => map.get(u)?.id).filter(Boolean);
   socket.emit('preview_hand', {
     frontIds: toRawIds(state.frontIds),
@@ -291,12 +298,9 @@ function renderBoard() {
     backIds: toRawIds(state.backIds)
   }, (res) => {
     if (!res?.ok) return;
-    const fEl = $('evalFront') || $('frontEval');
-    const mEl = $('evalMiddle') || $('middleEval');
-    const bEl = $('evalBack') || $('backEval');
-    if (fEl) fEl.textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
-    if (mEl) mEl.textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
-    if (bEl) bEl.textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
+    if ($('evalFront')) $('evalFront').textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
+    if ($('evalMiddle')) $('evalMiddle').textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
+    if ($('evalBack')) $('evalBack').textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
   });
 }
 
