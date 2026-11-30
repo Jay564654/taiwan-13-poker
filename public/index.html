@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>台灣十三支－蒼龍彩金多人連線對戰</title>
-  <link rel="stylesheet" href="style.css?v=20261204" />
+  <link rel="stylesheet" href="style.css?v=20261205" />
 </head>
 <body>
   <div id="rotateHint" class="rotate-hint">
@@ -40,7 +40,7 @@
           <h3>🏠 建立新房間</h3>
           <label for="selectTableMode">選擇人數與牌組模式</label>
           <select id="selectTableMode">
-            <option value="3_jackpot">3 人桌（52張牌・不加花色・彩金開啟）</option>
+            <option value="3_jackpot">3 人桌（52張不加花色・發17棄4・彩金開啟）</option>
             <option value="3_standard">3 人桌（52張牌・不加花色・無彩金）</option>
             <option value="4_jackpot" selected>4 人桌（65張加黑桃・發16棄3・彩金開啟）</option>
             <option value="4_standard">4 人桌（52張牌・不加花色・無彩金）</option>
@@ -73,9 +73,9 @@
           <div>本桌規則：<strong id="displayJackpotStatus">彩金開啟</strong></div>
           <div id="hostTableControl" class="hidden" style="margin-top:6px;">
             <select id="waitingChangeTableMode">
-              <option value="3_jackpot">切換：3 人桌（52張・彩金開啟）</option>
+              <option value="3_jackpot">切換：3 人桌（52張・發17棄4・彩金開啟）</option>
               <option value="3_standard">切換：3 人桌（52張・無彩金）</option>
-              <option value="4_jackpot">切換：4 人桌（65張蒼龍彩金）</option>
+              <option value="4_jackpot">切換：4 人桌（65張蒼龍彩金・發16棄3）</option>
               <option value="4_standard">切換：4 人桌（52張・無彩金）</option>
               <option value="5_standard">切換：5 人桌（65張・無彩金）</option>
               <option value="6_standard">切換：6 人桌（78張・無彩金）</option>
@@ -107,7 +107,7 @@
           <h4>🎰 本局牌組與彩金</h4>
           <div id="deckStatusText" class="small-info">牌組：65 張</div>
           <div id="jackpotCardBox" class="jackpot-card-box hidden">
-            <span>本局切出彩金牌：</span>
+            <span>本局翻出彩金牌：</span>
             <div id="jackpotCardDisplay" class="mini-card"></div>
           </div>
         </div>
@@ -150,7 +150,7 @@
 
         <div class="hand-dock">
           <div class="hand-dock-header">
-            <span id="handInstructionText">待分配手牌（排滿 13 張即可確認，若發 16 張則剩餘 3 張自動棄牌）</span>
+            <span id="handInstructionText">待分配手牌（排滿 13 張即可確認，多餘手牌將自動棄牌）</span>
             <div class="dock-buttons">
               <button id="btnSortRank" class="btn-small">依點數排序</button>
               <button id="btnSortSuit" class="btn-small">依花色排序</button>
@@ -196,6 +196,6 @@
   </main>
 
   <script src="/socket.io/socket.io.js"></script>
-  <script src="app.js?v=20261204"></script>
+  <script src="app.js?v=20261205"></script>
 </body>
 </html>
