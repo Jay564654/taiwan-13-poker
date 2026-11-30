@@ -142,7 +142,7 @@ function renderGameSidebar(room) {
   } else jpBox.classList.add('hidden');
 }
 
-// ==================== 手牌區專用三顆大按鈕（放入頭墩 / 中墩 / 尾墩） ====================
+// ==================== 放入牌墩邏輯（自動適配任何 HTML 格子容器名稱） ====================
 function setupQuickBar() {
   const dock = document.querySelector('.hand-dock');
   if (!dock || $('quickAssignBar')) return;
@@ -205,18 +205,50 @@ function createCardElement(card, inLane = null) {
   return el;
 }
 
-document.querySelectorAll('.lane-row').forEach(row => {
-  row.onclick = (e) => {
-    if (!e.target.closest('.poker-card') && state.selectedCardIds.length > 0) moveSelectedToLane(row.dataset.lane);
-  };
-});
+// 自動尋找對應牌墩的格子容器（不論 index.html 取什麼 ID 都能精準找到）
+function findSlotContainer(laneName, indexOrder) {
+  const cap = laneName.charAt(0).toUpperCase() + laneName.slice(1);
+  const direct = $(`slots${cap}`) || $(`${laneName}Slots`) || $(`lane${cap}`);
+  if (direct) return direct;
+
+  const row = document.querySelector(`.lane-row[data-lane="${laneName}"]`) || document.querySelectorAll('.lane-row')[indexOrder];
+  if (row) {
+    return row.querySelector('.lane-slots') || row.querySelector('.slots') || row.lastElementChild;
+  }
+  return null;
+}
 
 function renderBoard() {
   setupQuickBar();
   const map = new Map(state.hand.map(c => [c.id, c]));
-  renderLaneSlots('slotsFront', state.frontIds, 3, 'front', map);
-  renderLaneSlots('slotsMiddle', state.middleIds, 5, 'middle', map);
-  renderLaneSlots('slotsBack', state.backIds, 5, 'back', map);
+
+  [
+    { lane: 'front', ids: state.frontIds, max: 3, idx: 0 },
+    { lane: 'middle', ids: state.middleIds, max: 5, idx: 1 },
+    { lane: 'back', ids: state.backIds, max: 5, idx: 2 }
+  ].forEach(cfg => {
+    const container = findSlotContainer(cfg.lane, cfg.idx);
+    if (!container) return;
+    container.innerHTML = '';
+    container.onclick = (e) => {
+      if (!e.target.closest('.poker-card') && state.selectedCardIds.length > 0) moveSelectedToLane(cfg.lane);
+    };
+    cfg.ids.forEach(cid => {
+      const c = map.get(cid);
+      if (c) container.appendChild(createCardElement(c, cfg.lane));
+    });
+    for (let i = cfg.ids.length; i < cfg.max; i++) {
+      const s = document.createElement('div');
+      s.className = 'empty-slot';
+      s.textContent = '+';
+      s.onclick = (e) => {
+        e.stopPropagation();
+        if (state.selectedCardIds.length > 0) moveSelectedToLane(cfg.lane);
+        else showToast('請先點選下方手牌');
+      };
+      container.appendChild(s);
+    }
+  });
 
   const used = new Set([...state.frontIds, ...state.middleIds, ...state.backIds]);
   const pool = $('unassignedPool');
@@ -235,22 +267,13 @@ function renderBoard() {
 
   socket.emit('preview_hand', { frontIds: state.frontIds, middleIds: state.middleIds, backIds: state.backIds }, (res) => {
     if (!res?.ok) return;
-    $('evalFront').textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
-    $('evalMiddle').textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
-    $('evalBack').textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
+    const fEl = $('evalFront') || $('frontEval');
+    const mEl = $('evalMiddle') || $('middleEval');
+    const bEl = $('evalBack') || $('backEval');
+    if (fEl) fEl.textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
+    if (mEl) mEl.textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
+    if (bEl) bEl.textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
   });
-}
-
-function renderLaneSlots(id, ids, max, lane, map) {
-  const el = $(id);
-  el.innerHTML = '';
-  ids.forEach(cid => { const c = map.get(cid); if (c) el.appendChild(createCardElement(c, lane)); });
-  for (let i = ids.length; i < max; i++) {
-    const s = document.createElement('div');
-    s.className = 'empty-slot';
-    s.textContent = '+';
-    el.appendChild(s);
-  }
 }
 
 $('btnSortRank').onclick = () => { state.hand.sort((a, b) => b.rank - a.rank || b.suitOrder - a.suitOrder); renderBoard(); };
