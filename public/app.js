@@ -3,14 +3,58 @@ const state = {
   playerId: localStorage.getItem('poker13_playerId') || null,
   roomCode: localStorage.getItem('poker13_roomCode') || null,
   nickname: localStorage.getItem('poker13_nickname') || '',
+  fourColorDeck: localStorage.getItem('poker13_fourColor') !== 'false',
   room: null, hand: [], frontIds: [], middleIds: [], backIds: [],
   selectedCardIds: [], hasSubmitted: false, submittedArrangement: null,
   jackpotRank: null, lastHandSig: ''
 };
 let previewRequestSeq = 0;
+let previewDebounceTimer = null;
 
 const $ = (id) => document.getElementById(id);
 const screens = { lobby: $('screenLobby'), waiting: $('screenWaiting'), game: $('screenGame'), result: $('screenResult') };
+
+// 注入零延遲觸控 CSS（消除手機 300ms 點擊延遲與卡頓動畫）
+(function injectFastTouchStyles() {
+  if (document.getElementById('fastTouchStyle')) return;
+  const style = document.createElement('style');
+  style.id = 'fastTouchStyle';
+  style.textContent = `
+    button, .btn, .btn-small, .poker-card, .empty-slot, .lane-row, .lane-slots, .room-code-display {
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .poker-card {
+      transition: transform 0.06s ease-out, outline 0.06s ease-out !important;
+      will-change: transform;
+    }
+  `;
+  document.head.appendChild(style);
+})();
+
+// 高辨識度 SVG 花色圖示（黑桃尖頂分明、梅花三圓瓣飽滿）
+const SUIT_SVGS = {
+  S: `<svg viewBox="0 0 24 24" style="width:1em;height:1em;display:inline-block;vertical-align:-0.12em;fill:currentColor;"><path d="M12 2C9 6.5 3.5 10.2 3.5 14.3c0 2.6 2 4.5 4.4 4.5 1.5 0 2.8-.7 3.5-1.8-.3 2.1-1.3 3.7-2.9 4.5h7c-1.6-.8-2.6-2.4-2.9-4.5.7 1.1 2 1.8 3.5 1.8 2.4 0 4.4-1.9 4.4-4.5C20.5 10.2 15 6.5 12 2z"/></svg>`,
+  H: `<svg viewBox="0 0 24 24" style="width:1em;height:1em;display:inline-block;vertical-align:-0.12em;fill:currentColor;"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`,
+  D: `<svg viewBox="0 0 24 24" style="width:1em;height:1em;display:inline-block;vertical-align:-0.12em;fill:currentColor;"><path d="M12 2L4.2 12 12 22l7.8-10L12 2z"/></svg>`,
+  C: `<svg viewBox="0 0 24 24" style="width:1em;height:1em;display:inline-block;vertical-align:-0.12em;fill:currentColor;"><path d="M12 2.4a4.2 4.2 0 0 0-4.2 4.2c0 1.4.7 2.7 1.8 3.5A4.3 4.3 0 0 0 3.2 14a4.3 4.3 0 0 0 4.3 4.3c1.6 0 3-.8 3.8-2.1-.3 2.2-1.3 3.9-2.8 4.8h7c-1.5-.9-2.5-2.6-2.8-4.8.8 1.3 2.2 2.1 3.8 2.1a4.3 4.3 0 0 0 4.3-4.3 4.3 4.3 0 0 0-6.4-3.9 4.2 4.2 0 0 0 1.8-3.5A4.2 4.2 0 0 0 12 2.4z"/></svg>`
+};
+
+function getSuitColorHex(suitCode) {
+  if (state.fourColorDeck) {
+    if (suitCode === 'S') return '#0f172a'; // 黑桃：深墨黑
+    if (suitCode === 'C') return '#15803d'; // 梅花：森林綠
+    if (suitCode === 'H') return '#dc2626'; // 紅心：正紅色
+    if (suitCode === 'D') return '#2563eb'; // 方塊：寶石藍
+  }
+  return (suitCode === 'H' || suitCode === 'D') ? '#dc2626' : '#0f172a';
+}
+
+function renderSuitGraphic(suitCode) {
+  return SUIT_SVGS[suitCode] || '';
+}
 
 function showScreen(name) {
   Object.values(screens).forEach(el => el.classList.remove('active'));
@@ -39,11 +83,47 @@ function encodeTableMode(room) {
   return `${room.maxPlayers}_standard`;
 }
 
+// 綁定無延遲點擊（pointerdown 立即執行，並防止後續 click 重複觸發）
+function bindFastTap(el, handler) {
+  if (!el) return;
+  let lastTrigger = 0;
+  const trigger = (e) => {
+    if (e.type === 'pointerdown' && e.button !== undefined && e.button !== 0) return;
+    const now = performance.now();
+    if (now - lastTrigger < 120) return;
+    lastTrigger = now;
+    handler(e);
+  };
+  el.addEventListener('pointerdown', trigger);
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   if (state.nickname) $('inputNickname').value = state.nickname;
   if (state.roomCode) $('inputRoomCode').value = state.roomCode;
   setupQuickBar();
+  setupFourColorToggle();
 });
+
+function setupFourColorToggle() {
+  const dockBtns = document.querySelector('.dock-buttons');
+  if (!dockBtns || $('btnToggleFourColor')) return;
+  const btn = document.createElement('button');
+  btn.id = 'btnToggleFourColor';
+  btn.type = 'button';
+  btn.className = 'btn-small';
+  btn.style.cssText = 'background:#0f766e;color:#fff;border:1px solid #14b8a6;';
+  btn.textContent = state.fourColorDeck ? '🎨 四色牌：開' : '🎨 四色牌：關';
+  bindFastTap(btn, () => {
+    state.fourColorDeck = !state.fourColorDeck;
+    localStorage.setItem('poker13_fourColor', String(state.fourColorDeck));
+    btn.textContent = state.fourColorDeck ? '🎨 四色牌：開' : '🎨 四色牌：關';
+    renderBoard();
+    if (state.room) renderGameSidebar(state.room);
+    if (state.room?.status === 'RESULT') renderResultScreen(state.room);
+    showToast(state.fourColorDeck ? '已開啟四色辨識牌面（黑桃黑／梅花綠／紅心紅／方塊藍）' : '已切換為傳統黑紅雙色牌面');
+  });
+  dockBtns.insertBefore(btn, dockBtns.firstChild);
+}
 
 socket.on('connect', () => {
   if (state.roomCode && state.playerId) {
@@ -194,8 +274,10 @@ function renderGameSidebar(room) {
   const jpBox = $('jackpotCardBox');
   if (room.jackpotEnabled && room.jackpotCard) {
     jpBox.classList.remove('hidden');
-    $('jackpotCardDisplay').textContent = `${room.jackpotCard.suitSymbol}${room.jackpotCard.label}（所有 ${room.jackpotCard.label} 為彩金牌）`;
-    $('jackpotCardDisplay').className = `mini-card ${room.jackpotCard.color}`;
+    const jpEl = $('jackpotCardDisplay');
+    jpEl.innerHTML = `${renderSuitGraphic(room.jackpotCard.suit)} ${room.jackpotCard.label}（所有 ${room.jackpotCard.label} 為彩金牌）`;
+    jpEl.className = 'mini-card';
+    jpEl.style.color = getSuitColorHex(room.jackpotCard.suit);
   } else jpBox.classList.add('hidden');
 }
 
@@ -223,7 +305,7 @@ function setupQuickBar() {
     b.dataset.lane = c.lane;
     b.textContent = c.text;
     b.style.cssText = `background:${c.bg};flex:1;padding:10px 6px;font-size:13px;cursor:pointer;`;
-    b.onclick = (e) => { e.stopPropagation(); moveSelectedToLane(c.lane); };
+    bindFastTap(b, (e) => { e.stopPropagation(); moveSelectedToLane(c.lane); });
     bar.appendChild(b);
   });
   dock.insertBefore(bar, $('unassignedPool'));
@@ -231,9 +313,10 @@ function setupQuickBar() {
   document.querySelectorAll('#screenGame .lane-row').forEach(row => {
     const lane = row.dataset.lane;
     if (!lane) return;
-    row.onclick = () => {
+    bindFastTap(row, (e) => {
+      if (e.target.closest('.poker-card')) return;
       if (!state.hasSubmitted && state.selectedCardIds.length > 0) moveSelectedToLane(lane);
-    };
+    });
     row.ondragover = (e) => e.preventDefault();
     row.ondrop = (e) => {
       e.preventDefault();
@@ -288,13 +371,39 @@ function removeCardFromLanes(uid) {
   state.backIds = state.backIds.filter(x => x !== uid);
 }
 
+// 局部更新單張手牌選取外觀（不重建 DOM、不發網路封包，達成毫秒級即時反應）
+function togglePoolCardSelectionInstant(uid, cardEl) {
+  const idx = state.selectedCardIds.indexOf(uid);
+  const willSelect = idx < 0;
+  if (willSelect) {
+    state.selectedCardIds.push(uid);
+    cardEl.classList.add('selected');
+    cardEl.style.transform = 'translateY(-10px)';
+    cardEl.style.outline = '3px solid #38bdf8';
+  } else {
+    state.selectedCardIds.splice(idx, 1);
+    cardEl.classList.remove('selected');
+    cardEl.style.transform = '';
+    cardEl.style.outline = '';
+  }
+  const hasSel = state.selectedCardIds.length > 0;
+  document.querySelectorAll('#screenGame .empty-slot').forEach(slot => {
+    slot.classList.toggle('can-place', hasSel);
+  });
+}
+
 function createCardElement(card, inLane = null) {
   const isSel = !inLane && state.selectedCardIds.includes(card.uid);
   const isJackpotCard = state.jackpotRank !== null && card.rank === state.jackpotRank;
+  const suitColor = getSuitColorHex(card.suit);
+  const suitSvg = renderSuitGraphic(card.suit);
+
   const el = document.createElement('div');
   el.className = `poker-card ${card.color} ${isSel ? 'selected' : ''}`;
-  el.draggable = !state.hasSubmitted;
+  // 僅桌機滑鼠支援拖曳，手機觸控不掛 draggable 以消除點擊延遲
+  el.draggable = !state.hasSubmitted && window.matchMedia('(pointer: fine)').matches;
   el.dataset.cardId = card.uid;
+  el.style.color = suitColor;
 
   if (isJackpotCard) {
     el.style.background = 'linear-gradient(145deg, #fef08a, #facc15)';
@@ -305,28 +414,57 @@ function createCardElement(card, inLane = null) {
     el.style.outline = '3px solid #38bdf8';
   }
 
-  el.innerHTML = `<div class="card-top" style="pointer-events:none;">${card.label}<br>${card.suitSymbol}</div><div class="card-center" style="pointer-events:none;">${isJackpotCard ? '★' : card.suitSymbol}</div>`;
+  el.innerHTML = `
+    <div class="card-top" style="pointer-events:none;color:${suitColor};line-height:1.15;">
+      <div style="font-weight:800;">${card.label}</div>
+      <div style="font-size:13px;margin-top:1px;">${suitSvg}</div>
+    </div>
+    <div class="card-center" style="pointer-events:none;color:${suitColor};font-size:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+      ${suitSvg}
+      ${isJackpotCard ? '<span style="font-size:10px;line-height:1;color:#92400e;font-weight:900;margin-top:1px;">★彩金</span>' : ''}
+    </div>
+  `;
+
   if (!state.hasSubmitted) {
-    el.onclick = (e) => {
+    bindFastTap(el, (e) => {
       e.stopPropagation();
       if (inLane) {
         removeCardFromLanes(card.uid);
+        renderBoard();
       } else {
-        const idx = state.selectedCardIds.indexOf(card.uid);
-        if (idx >= 0) state.selectedCardIds.splice(idx, 1);
-        else state.selectedCardIds.push(card.uid);
+        togglePoolCardSelectionInstant(card.uid, el);
       }
-      renderBoard();
-    };
-    el.ondragstart = (e) => {
-      e.dataTransfer?.setData('text/plain', card.uid);
-    };
+    });
+    if (el.draggable) {
+      el.ondragstart = (e) => {
+        e.dataTransfer?.setData('text/plain', card.uid);
+      };
+    }
   }
   return el;
 }
 
+function schedulePreviewRequest(map) {
+  clearTimeout(previewDebounceTimer);
+  previewDebounceTimer = setTimeout(() => {
+    const toRawIds = (uids) => uids.map(u => map.get(u)?.id).filter(Boolean);
+    const seq = ++previewRequestSeq;
+    socket.emit('preview_hand', {
+      frontIds: toRawIds(state.frontIds),
+      middleIds: toRawIds(state.middleIds),
+      backIds: toRawIds(state.backIds)
+    }, (res) => {
+      if (seq !== previewRequestSeq || !res?.ok) return;
+      if ($('evalFront')) $('evalFront').textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
+      if ($('evalMiddle')) $('evalMiddle').textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
+      if ($('evalBack')) $('evalBack').textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
+    });
+  }, 90);
+}
+
 function renderBoard() {
   setupQuickBar();
+  setupFourColorToggle();
   sanitizeLaneIds();
   const map = new Map(state.hand.map(c => [c.uid, c]));
   const slotContainers = document.querySelectorAll('#screenGame .lane-slots');
@@ -339,9 +477,9 @@ function renderBoard() {
     const container = $(cfg.elId) || slotContainers[cfg.idx];
     if (!container) return;
     container.innerHTML = '';
-    container.onclick = (e) => {
+    bindFastTap(container, (e) => {
       if (!e.target.closest('.poker-card') && state.selectedCardIds.length > 0) moveSelectedToLane(cfg.lane);
-    };
+    });
     cfg.ids.forEach(uid => {
       const c = map.get(uid);
       if (c) container.appendChild(createCardElement(c, cfg.lane));
@@ -350,11 +488,11 @@ function renderBoard() {
       const s = document.createElement('div');
       s.className = `empty-slot ${!state.hasSubmitted && state.selectedCardIds.length > 0 ? 'can-place' : ''}`;
       s.textContent = '+';
-      s.onclick = (e) => {
+      bindFastTap(s, (e) => {
         e.stopPropagation();
         if (state.selectedCardIds.length > 0) moveSelectedToLane(cfg.lane);
         else showToast('請先點選下方手牌');
-      };
+      });
       container.appendChild(s);
     }
   });
@@ -382,24 +520,18 @@ function renderBoard() {
     sb.innerHTML = `<strong>🔄 系統已自動調整倒水牌墩：</strong>${state.submittedArrangement.swapLogs.join('；')}`;
   } else sb.classList.add('hidden');
 
-  const toRawIds = (uids) => uids.map(u => map.get(u)?.id).filter(Boolean);
-  const seq = ++previewRequestSeq;
-  socket.emit('preview_hand', {
-    frontIds: toRawIds(state.frontIds),
-    middleIds: toRawIds(state.middleIds),
-    backIds: toRawIds(state.backIds)
-  }, (res) => {
-    if (seq !== previewRequestSeq || !res?.ok) return;
-    if ($('evalFront')) $('evalFront').textContent = res.frontEval ? `【${res.frontEval.name}】` : `還差 ${3 - state.frontIds.length} 張`;
-    if ($('evalMiddle')) $('evalMiddle').textContent = res.middleEval ? `【${res.middleEval.name}】` : `還差 ${5 - state.middleIds.length} 張`;
-    if ($('evalBack')) $('evalBack').textContent = res.backEval ? `【${res.backEval.name}】` : `還差 ${5 - state.backIds.length} 張`;
-  });
+  // 先立即更新未滿墩的張數提示，滿墩牌型交由防抖動非同步查詢
+  if ($('evalFront') && state.frontIds.length < 3) $('evalFront').textContent = `還差 ${3 - state.frontIds.length} 張`;
+  if ($('evalMiddle') && state.middleIds.length < 5) $('evalMiddle').textContent = `還差 ${5 - state.middleIds.length} 張`;
+  if ($('evalBack') && state.backIds.length < 5) $('evalBack').textContent = `還差 ${5 - state.backIds.length} 張`;
+
+  schedulePreviewRequest(map);
 }
 
-$('btnSortRank').onclick = () => { state.hand.sort((a, b) => b.rank - a.rank || b.suitOrder - a.suitOrder); renderBoard(); };
-$('btnSortSuit').onclick = () => { state.hand.sort((a, b) => b.suitOrder - a.suitOrder || b.rank - a.rank); renderBoard(); };
-$('btnClearLanes').onclick = () => { if (!state.hasSubmitted) { state.frontIds = []; state.middleIds = []; state.backIds = []; state.selectedCardIds = []; renderBoard(); } };
-$('btnSmartFill').onclick = () => {
+bindFastTap($('btnSortRank'), () => { state.hand.sort((a, b) => b.rank - a.rank || b.suitOrder - a.suitOrder); renderBoard(); });
+bindFastTap($('btnSortSuit'), () => { state.hand.sort((a, b) => b.suitOrder - a.suitOrder || b.rank - a.rank); renderBoard(); });
+bindFastTap($('btnClearLanes'), () => { if (!state.hasSubmitted) { state.frontIds = []; state.middleIds = []; state.backIds = []; state.selectedCardIds = []; renderBoard(); } });
+bindFastTap($('btnSmartFill'), () => {
   if (state.hasSubmitted || state.hand.length < 13) return;
   const s = [...state.hand].sort((a, b) => b.rank - a.rank);
   state.backIds = s.slice(0, 5).map(c => c.uid);
@@ -407,7 +539,7 @@ $('btnSmartFill').onclick = () => {
   state.frontIds = s.slice(10, 13).map(c => c.uid);
   state.selectedCardIds = [];
   renderBoard();
-};
+});
 $('btnSubmitHand').onclick = () => {
   const map = new Map(state.hand.map(c => [c.uid, c]));
   const toRawIds = (uids) => uids.map(u => map.get(u)?.id).filter(Boolean);
@@ -465,7 +597,8 @@ function renderResultScreen(room) {
 
 const mini = (cards) => cards.map(c => {
   const isJp = state.jackpotRank !== null && c.rank === state.jackpotRank;
-  return `<span class="mini-card ${c.color}" style="${isJp ? 'background:#fef08a;border:1px solid #ca8a04;' : ''}">${c.suitSymbol}${c.label}</span>`;
+  const suitColor = getSuitColorHex(c.suit);
+  return `<span class="mini-card" style="color:${suitColor};${isJp ? 'background:#fef08a;border:1px solid #ca8a04;' : ''}">${renderSuitGraphic(c.suit)}${c.label}</span>`;
 }).join(' ');
 const sym = (v) => v === 1 ? '勝' : (v === -1 ? '負' : '平');
 const fs = (n) => n > 0 ? `+${n}` : `${n}`;
